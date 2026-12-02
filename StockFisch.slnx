@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/StockFisch.Api/StockFisch.Api.csproj" />
+    <Project Path="src/StockFisch.AppHost/StockFisch.AppHost.csproj" />
+    <Project Path="src/StockFisch.ServiceDefaults/StockFisch.ServiceDefaults.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/StockFisch.Api.Tests/StockFisch.Api.Tests.csproj" />
+  </Folder>
+</Solution>
