@@ -2,7 +2,8 @@ using Microsoft.Extensions.Configuration;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
-builder.AddDockerComposeEnvironment("env");
+// No Aspire dashboard in published environments: the factory keeps its own record.
+builder.AddDockerComposeEnvironment("env").WithDashboard(false);
 
 // When a database is handed in (ConnectionStrings__stockfisch), the application runs against it.
 // This is how an agent runs it in a container without Docker. Otherwise PostgreSQL starts as a container.
