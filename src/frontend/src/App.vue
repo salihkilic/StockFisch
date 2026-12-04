@@ -9,4 +9,5 @@ import { RouterView } from 'vue-router'
   <main>
     <RouterView />
   </main>
+  <footer class="app-footer" data-testid="app-footer">StockFisch: your fischertechnik parts</footer>
 </template>

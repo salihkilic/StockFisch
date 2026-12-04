@@ -3,3 +3,8 @@ body {
   padding: 1rem;
   font-family: system-ui, sans-serif;
 }
+
+.app-footer {
+  margin-top: 2rem;
+  overflow-wrap: anywhere;
+}
