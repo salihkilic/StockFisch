@@ -9,3 +9,11 @@ Codes such as article numbers are compared ignoring letter case, and are shown a
 Why: Nobody means a different part by a capital letter.
 
 Decided 2026-12-04, from finding 3 in the request "Parts Catalogue".
+
+## C2
+
+A length limit counts characters as a person sees them, so an emoji counts as one.
+
+Why: A limit is about what the person typed, not how it is stored.
+
+Decided 2026-12-04, from finding 4 in the request "Parts Catalogue".
