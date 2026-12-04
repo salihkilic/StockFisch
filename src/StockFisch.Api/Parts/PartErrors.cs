@@ -1,12 +1,18 @@
+using System.Text.Json.Serialization;
+
 namespace StockFisch.Api.Parts;
 
 /// <summary>The article number and name of a part already in the catalogue.</summary>
 public record ExistingPart(string ArticleNumber, string Name);
 
 /// <summary>One reason a part was refused.</summary>
-public record PartError(string Code, string Message, ExistingPart? ExistingPart = null)
+public record PartError(
+    string Code,
+    string Message,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExistingPart? ExistingPart = null)
 {
     /// <summary>The place of this error in the fixed order of errors.</summary>
+    [JsonIgnore]
     public int Order => PartErrors.OrderOf(Code);
 }
 

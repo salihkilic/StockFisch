@@ -1,0 +1,317 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Formats.Png;
+
+namespace StockFisch.Api.Tests;
+
+[Collection(PartsApiCollection.Name)]
+public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
+{
+    private HttpClient Client => fixture.CreateClient();
+
+    public async Task InitializeAsync()
+    {
+        if (Environment.GetEnvironmentVariable(DatabaseFactAttribute.Variable) is { Length: > 0 }) await fixture.ResetAsync();
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    private record PhotoSize(int Width, int Height);
+    private record PartJson(int Id, string ArticleNumber, string Name, PhotoSize? Photo);
+    private record ExistingPartJson(string ArticleNumber, string Name);
+    private record ErrorJson(string Code, string Message, ExistingPartJson? ExistingPart);
+    private record ErrorsJson(List<ErrorJson> Errors);
+
+    private static MultipartFormDataContent Form(string? articleNumber, string? name, byte[]? photo = null, string fileName = "photo.png", string contentType = "image/png")
+    {
+        var form = new MultipartFormDataContent();
+        if (articleNumber is not null) form.Add(new StringContent(articleNumber, Encoding.UTF8), "articleNumber");
+        if (name is not null) form.Add(new StringContent(name, Encoding.UTF8), "name");
+        if (photo is not null)
+        {
+            var file = new ByteArrayContent(photo);
+            file.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+            form.Add(file, "photo", fileName);
+        }
+        return form;
+    }
+
+    private async Task<HttpResponseMessage> Add(string? articleNumber, string? name, byte[]? photo = null, string fileName = "photo.png") =>
+        await Client.PostAsync("/api/parts", Form(articleNumber, name, photo, fileName));
+
+    private async Task<PartJson> AddOk(string articleNumber, string name, byte[]? photo = null)
+    {
+        var response = await Add(articleNumber, name, photo);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<PartJson>())!;
+    }
+
+    private static async Task<List<ErrorJson>> Errors(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<ErrorsJson>())!.Errors;
+
+    private async Task<List<PartJson>> List() =>
+        (await Client.GetFromJsonAsync<List<PartJson>>("/api/parts"))!;
+
+    [DatabaseFact]
+    public async Task An_empty_catalogue_lists_no_parts()
+    {
+        Assert.Empty(await List());
+    }
+
+    [DatabaseFact]
+    public async Task A_part_without_a_photo_is_added_and_listed()
+    {
+        var part = await AddOk("35A", "Bolt");
+
+        Assert.Equal("35A", part.ArticleNumber);
+        Assert.Equal("Bolt", part.Name);
+        Assert.Null(part.Photo);
+        var listed = Assert.Single(await List());
+        Assert.Equal(part, listed);
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/parts/{part.Id}/photo")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/parts/{part.Id}/thumbnail")).StatusCode);
+    }
+
+    [DatabaseFact]
+    public async Task The_raw_json_has_the_interface_shape()
+    {
+        await AddOk("1", "Plain");
+        var json = await Client.GetStringAsync("/api/parts");
+        using var doc = JsonDocument.Parse(json);
+        var part = doc.RootElement[0];
+        Assert.Equal(["id", "articleNumber", "name", "photo"], part.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(JsonValueKind.Null, part.GetProperty("photo").ValueKind);
+    }
+
+    [DatabaseFact]
+    public async Task A_part_with_a_photo_serves_its_photo_and_preview()
+    {
+        var png = TestImages.Png(300, 200);
+        var part = await AddOk("31982", "Spring cam", png);
+
+        Assert.Equal(new PhotoSize(300, 200), part.Photo);
+
+        var photo = await Client.GetAsync($"/api/parts/{part.Id}/photo");
+        Assert.Equal(HttpStatusCode.OK, photo.StatusCode);
+        Assert.Equal("image/png", photo.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(png, await photo.Content.ReadAsByteArrayAsync());
+
+        var thumbnail = await Client.GetAsync($"/api/parts/{part.Id}/thumbnail");
+        Assert.Equal(HttpStatusCode.OK, thumbnail.StatusCode);
+        Assert.Equal("image/png", thumbnail.Content.Headers.ContentType?.MediaType);
+        var info = Image.Identify(await thumbnail.Content.ReadAsByteArrayAsync());
+        Assert.Equal((128, 85), (info.Width, info.Height));
+    }
+
+    [DatabaseFact]
+    public async Task A_jpeg_is_served_as_jpeg()
+    {
+        var part = await AddOk("2", "Block", TestImages.Jpeg(50, 40));
+        var photo = await Client.GetAsync($"/api/parts/{part.Id}/photo");
+        Assert.Equal("image/jpeg", photo.Content.Headers.ContentType?.MediaType);
+    }
+
+    [DatabaseFact]
+    public async Task A_png_over_2_MB_is_shrunk_and_served_as_png()
+    {
+        var original = TestImages.NoisyPng(1200, 800);
+        Assert.True(original.Length > 2_097_152);
+
+        var part = await AddOk("3", "Base plate", original);
+
+        var response = await Client.GetAsync($"/api/parts/{part.Id}/photo");
+        Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        Assert.True(bytes.Length <= 2_097_152);
+        Assert.IsType<PngFormat>(Image.DetectFormat(bytes));
+        var info = Image.Identify(bytes);
+        Assert.Equal(new PhotoSize(info.Width, info.Height), part.Photo);
+        Assert.True(info.Width < 1200);
+        Assert.Equal(part.Photo, Assert.Single(await List()).Photo);
+    }
+
+    [DatabaseFact]
+    public async Task Line_breaks_and_spaces_are_tidied_and_case_is_kept()
+    {
+        var part = await AddOk(" 35a \n", "Bolt\r\n");
+        Assert.Equal("35a", part.ArticleNumber);
+        Assert.Equal("Bolt", part.Name);
+
+        var inner = await AddOk("a\r\nb", " x\ry ");
+        Assert.Equal("a b", inner.ArticleNumber);
+        Assert.Equal("x y", inner.Name);
+    }
+
+    [DatabaseFact]
+    public async Task Fields_of_only_line_breaks_and_spaces_are_required()
+    {
+        var response = await Add(" \r\n \n", "\r \n ");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var errors = await Errors(response);
+        Assert.Equal(["articleNumberRequired", "nameRequired"], errors.Select(e => e.Code));
+        Assert.Equal("Article number is required.", errors[0].Message);
+        Assert.Equal("Name is required.", errors[1].Message);
+        Assert.Equal(0, await fixture.CountPartsAsync());
+    }
+
+    [DatabaseFact]
+    public async Task Missing_fields_are_required()
+    {
+        var response = await Add(null, null);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(["articleNumberRequired", "nameRequired"], (await Errors(response)).Select(e => e.Code));
+    }
+
+    [DatabaseFact]
+    public async Task A_body_that_is_not_a_form_is_refused()
+    {
+        var response = await Client.PostAsync("/api/parts", new StringContent("{}", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(["articleNumberRequired", "nameRequired"], (await Errors(response)).Select(e => e.Code));
+    }
+
+    [DatabaseFact]
+    public async Task Length_limits_count_emoji_as_one()
+    {
+        var number20 = string.Concat(Enumerable.Repeat("👨‍👩‍👧", 20));
+        var name100 = string.Concat(Enumerable.Repeat("😀", 100));
+        var part = await AddOk(number20, name100);
+        Assert.Equal(number20, part.ArticleNumber);
+        Assert.Equal(name100, part.Name);
+
+        var response = await Add(number20 + "1", name100 + "x");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var errors = await Errors(response);
+        Assert.Equal(["articleNumberTooLong", "nameTooLong"], errors.Select(e => e.Code));
+        Assert.Equal("Article number has at most 20 characters.", errors[0].Message);
+        Assert.Equal("Name has at most 100 characters.", errors[1].Message);
+        Assert.Equal(1, await fixture.CountPartsAsync());
+    }
+
+    [DatabaseFact]
+    public async Task Very_long_fields_are_too_long()
+    {
+        var response = await Add(new string('1', 200_000), new string('n', 200_000));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(["articleNumberTooLong", "nameTooLong"], (await Errors(response)).Select(e => e.Code));
+    }
+
+    [DatabaseFact]
+    public async Task A_taken_article_number_in_other_case_is_refused_naming_the_existing_part()
+    {
+        await AddOk("35a", "Bolt");
+
+        var response = await Add(" 35A", "Other bolt");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var error = Assert.Single(await Errors(response));
+        Assert.Equal("articleNumberTaken", error.Code);
+        Assert.Equal("Article number \"35a\" is already in the catalogue: Bolt.", error.Message);
+        Assert.Equal(new ExistingPartJson("35a", "Bolt"), error.ExistingPart);
+        Assert.Equal(1, await fixture.CountPartsAsync());
+    }
+
+    [DatabaseFact]
+    public async Task Two_parts_may_share_a_name()
+    {
+        await AddOk("1", "Bolt");
+        await AddOk("2", "Bolt");
+        Assert.Equal(2, (await List()).Count);
+    }
+
+    [DatabaseFact]
+    public async Task Several_reasons_give_one_error_each_with_the_taken_number_first()
+    {
+        await AddOk("35A", "Bolt");
+
+        var response = await Add("35a", "", Encoding.UTF8.GetBytes("not a photo"), "notes.txt");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(["articleNumberTaken", "nameRequired", "photoType"], (await Errors(response)).Select(e => e.Code));
+        Assert.Equal(1, await fixture.CountPartsAsync());
+    }
+
+    [DatabaseFact]
+    public async Task A_20_MB_non_image_with_an_empty_name_gives_three_errors_not_413()
+    {
+        var response = await Add("4", "", new byte[20 * 1024 * 1024], "big.bin");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(["nameRequired", "photoType", "photoTooLarge"], (await Errors(response)).Select(e => e.Code));
+        Assert.Equal("Only JPEG, PNG and WebP photos are accepted.", (await Errors(await Add("4", "", [1], "x.bin")))[1].Message);
+    }
+
+    [DatabaseFact]
+    public async Task A_photo_of_exactly_10_MB_is_accepted_and_one_byte_more_is_too_large()
+    {
+        var png = TestImages.Png(300, 200);
+        var exact = await AddOk("5", "Exact", TestImages.PadPng(png, 10_485_760));
+        Assert.NotNull(exact.Photo); // over 2 MB, so shrunk
+        Assert.True(exact.Photo.Width < 300);
+
+        var response = await Add("6", "Over", TestImages.PadPng(png, 10_485_761));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = Assert.Single(await Errors(response));
+        Assert.Equal("photoTooLarge", error.Code);
+        Assert.Equal("A photo may be at most 10 MB.", error.Message);
+    }
+
+    [DatabaseFact]
+    public async Task A_bad_photo_with_valid_fields_saves_nothing()
+    {
+        var response = await Add("7", "Gear", TestImages.Gif(20, 20), "gear.png");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(["photoType"], (await Errors(response)).Select(e => e.Code));
+        Assert.Equal(0, await fixture.CountPartsAsync());
+    }
+
+    [DatabaseFact]
+    public async Task An_empty_file_input_counts_as_no_photo_but_an_empty_named_file_is_refused()
+    {
+        var part = await AddWithEmptyFileInput("8", "No photo");
+        Assert.Null(part.Photo);
+
+        var form = Form("9", "Empty file");
+        var file = new ByteArrayContent([]);
+        file.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        form.Add(file, "photo", "empty.png");
+        var response = await Client.PostAsync("/api/parts", form);
+        Assert.Equal(["photoType"], (await Errors(response)).Select(e => e.Code));
+    }
+
+    private async Task<PartJson> AddWithEmptyFileInput(string articleNumber, string name)
+    {
+        // An empty file input: no file name and no bytes.
+        var form = Form(articleNumber, name);
+        var file = new ByteArrayContent([]);
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        file.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "\"photo\"", FileName = "\"\"" };
+        form.Add(file);
+        var response = await Client.PostAsync("/api/parts", form);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<PartJson>())!;
+    }
+
+    [DatabaseFact]
+    public async Task The_list_is_in_natural_order()
+    {
+        string[] numbers = ["A1", "135A", "35.1", "35B", "35-1", "035", "35", "35 1", "31982", "130593", "1A", "35a2"];
+        foreach (var number in numbers) await AddOk(number, "Part " + number);
+
+        var listed = (await List()).Select(p => p.ArticleNumber);
+
+        Assert.Equal(["1A", "035", "35", "35 1", "35-1", "35.1", "35a2", "35B", "135A", "31982", "130593", "A1"], listed);
+    }
+
+    [DatabaseFact]
+    public async Task Unknown_parts_have_no_photo()
+    {
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync("/api/parts/999999/photo")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync("/api/parts/999999/thumbnail")).StatusCode);
+    }
+}
