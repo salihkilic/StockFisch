@@ -9,7 +9,9 @@ public class HealthTests(WebApplicationFactory<Program> factory) : IClassFixture
     public async Task Alive_answers_without_a_database()
     {
         var client = factory
-            .WithWebHostBuilder(b => b.UseSetting("ConnectionStrings:stockfisch", "Host=localhost;Database=unused"))
+            .WithWebHostBuilder(b => b
+                .UseSetting("ConnectionStrings:stockfisch", "Host=localhost;Database=unused")
+                .UseSetting("Database:MigrateOnStartup", "false"))
             .CreateClient();
 
         var response = await client.GetAsync("/alive");
