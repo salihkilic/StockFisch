@@ -25,3 +25,11 @@ Lists sorted by text ignore letter case.
 Why: A person looks for "bolt" next to "Bolt", not after every capital.
 
 Decided 2026-12-04, from finding 5 in the request "Parts Catalogue".
+
+## C4
+
+A convention: when a value is already taken, say so (naming the existing item) even if other fields are also wrong.
+
+Why: Every add form with a unique field faces this same mix of a taken value and other errors.
+
+Decided 2026-12-04, from finding 31 in the request "Parts Catalogue".
