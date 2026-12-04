@@ -1,0 +1,11 @@
+# Conventions for stockfisch
+
+Nightshift, the factory that builds this product, writes this file from the conventions decided in it. Conventions are decided, changed and retired in Nightshift, not by editing this file: the next write replaces it. Conventions for the product's stack and for all products are kept in Nightshift and are not listed here.
+
+## C1
+
+Codes such as article numbers are compared ignoring letter case, and are shown as they were typed.
+
+Why: Nobody means a different part by a capital letter.
+
+Decided 2026-12-04, from finding 3 in the request "Parts Catalogue".
