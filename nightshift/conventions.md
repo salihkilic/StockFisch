@@ -17,3 +17,11 @@ A length limit counts characters as a person sees them, so an emoji counts as on
 Why: A limit is about what the person typed, not how it is stored.
 
 Decided 2026-12-04, from finding 4 in the request "Parts Catalogue".
+
+## C3
+
+Lists sorted by text ignore letter case.
+
+Why: A person looks for "bolt" next to "Bolt", not after every capital.
+
+Decided 2026-12-04, from finding 5 in the request "Parts Catalogue".
