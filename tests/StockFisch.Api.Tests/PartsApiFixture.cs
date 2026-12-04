@@ -1,0 +1,32 @@
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using StockFisch.Api.Data;
+
+namespace StockFisch.Api.Tests;
+
+/// <summary>
+/// The application running against the database in ConnectionStrings__stockfisch, with its migrations applied.
+/// </summary>
+public sealed class PartsApiFixture : WebApplicationFactory<Program>
+{
+    /// <summary>Empties the parts table.</summary>
+    public async Task ResetAsync()
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<StockFischDb>();
+        await db.Parts.ExecuteDeleteAsync();
+    }
+
+    public async Task<int> CountPartsAsync()
+    {
+        using var scope = Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<StockFischDb>().Parts.CountAsync();
+    }
+}
+
+[CollectionDefinition(Name)]
+public sealed class PartsApiCollection : ICollectionFixture<PartsApiFixture>
+{
+    public const string Name = "Parts API";
+}
