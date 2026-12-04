@@ -26,9 +26,9 @@ Why: A person looks for "bolt" next to "Bolt", not after every capital.
 
 Decided 2026-12-04, from finding 5 in the request "Parts Catalogue".
 
-## C4
+## C5
 
-A convention: when a value is already taken, say so (naming the existing item) even if other fields are also wrong.
+When a value that must be unique is already taken, the refusal names the existing item, also when other fields are wrong; that message comes first.
 
 Why: Every add form with a unique field faces this same mix of a taken value and other errors.
 
