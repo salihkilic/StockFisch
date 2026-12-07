@@ -9,6 +9,11 @@ const router = createRouter({
       name: 'parts',
       component: PartsView,
     },
+    {
+      path: '/places',
+      name: 'places',
+      component: () => import('../views/PlacesView.vue'),
+    },
   ],
 })
 
