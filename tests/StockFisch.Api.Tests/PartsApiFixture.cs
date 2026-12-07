@@ -10,11 +10,13 @@ namespace StockFisch.Api.Tests;
 /// </summary>
 public sealed class PartsApiFixture : WebApplicationFactory<Program>
 {
-    /// <summary>Empties the parts table.</summary>
+    /// <summary>Empties the counts, places and parts tables.</summary>
     public async Task ResetAsync()
     {
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<StockFischDb>();
+        await db.PartCounts.ExecuteDeleteAsync();
+        await db.Places.ExecuteDeleteAsync();
         await db.Parts.ExecuteDeleteAsync();
     }
 
