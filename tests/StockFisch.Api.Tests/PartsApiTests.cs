@@ -83,8 +83,9 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
         var json = await Client.GetStringAsync("/api/parts");
         using var doc = JsonDocument.Parse(json);
         var part = doc.RootElement[0];
-        Assert.Equal(["id", "articleNumber", "name", "photo"], part.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["id", "articleNumber", "name", "photo", "total"], part.EnumerateObject().Select(p => p.Name));
         Assert.Equal(JsonValueKind.Null, part.GetProperty("photo").ValueKind);
+        Assert.Equal(0, part.GetProperty("total").GetInt64());
     }
 
     [DatabaseFact]
