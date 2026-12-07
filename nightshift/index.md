@@ -9,3 +9,11 @@ One line per feature (design, section 4). Written only by the factory, in the sa
 | What you own | planned | A count per part, and the sorting box or tray it is in. |
 | Kits | planned | A kit's parts list; adding a bought kit adds its parts. |
 | Can I build it | planned | A model's parts list compared with what is owned. |
+
+## Pages
+
+Every page the product has, with its address and the feature whose entry describes it. Written by the factory in each merge, from the entries.
+
+- `/`: Parts (feature Parts)
+
+Any other address: The application's frame (the StockFisch heading) with nothing under it: there is no not-found page.
