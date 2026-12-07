@@ -15,12 +15,12 @@ function json(body: unknown, status = 200) {
   })
 }
 
-/** Answers GET /api/parts with the current list, and each POST with the next queued answer. */
+/** Answers GET /api/parts with the current list, and each POST, PUT or DELETE with the next queued answer. */
 function serve(list: () => Part[], posts: Array<Response | Promise<Response>> = []) {
   fetchMock = vi.fn<(...args: FetchArgs) => Promise<Response>>(async (_url, init) => {
-    if (init?.method === 'POST') {
+    if (init?.method && init.method !== 'GET') {
       const next = posts.shift()
-      if (!next) throw new Error('Unexpected POST')
+      if (!next) throw new Error(`Unexpected ${init.method}`)
       return next
     }
     return json(list())
@@ -70,7 +70,33 @@ const part = (
 
 beforeEach(() => {
   vi.unstubAllGlobals()
+  URL.createObjectURL = vi.fn(() => 'blob:preview')
+  URL.revokeObjectURL = vi.fn()
 })
+
+/** The requests other than listing, as [method, url]. */
+function changes() {
+  return fetchMock.mock.calls
+    .filter((c) => c[1]?.method && c[1].method !== 'GET')
+    .map((c) => [c[1]!.method, c[0]])
+}
+
+function listings() {
+  return fetchMock.mock.calls.filter((c) => !c[1]?.method || c[1].method === 'GET').length
+}
+
+function row(view: VueWrapper, articleNumber: string) {
+  const found = view
+    .findAll('[data-testid="part-row"]')
+    .find((r) => r.get('[data-testid="part-row-number"]').text() === articleNumber)
+  if (!found) throw new Error(`No row for ${articleNumber}`)
+  return found
+}
+
+const has = (view: VueWrapper, testId: string) => view.find(`[data-testid="${testId}"]`).exists()
+
+const gone = () =>
+  json({ errors: [{ code: 'partGone', message: 'This part no longer exists.' }] }, 404)
 
 afterEach(() => {
   wrapper?.unmount()
@@ -275,5 +301,112 @@ describe('PartsView', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]!.get('[data-testid="part-row-number"]').text()).toBe('35A')
     expect(view.find('[data-testid="parts-empty"]').exists()).toBe(false)
+  })
+
+  it("offers edit on each row; edit opens a form with the part's values", async () => {
+    serve(() => [
+      part(1, '35a', 'Bolt', { width: 40, height: 30, version: 1 }),
+      part(2, '36', 'Nut'),
+    ])
+    const view = await mountView()
+
+    expect(view.findAll('[data-testid="part-row-edit"]')).toHaveLength(2)
+    expect(has(view, 'part-edit-form')).toBe(false)
+
+    await row(view, '35a').get('[data-testid="part-row-edit"]').trigger('click')
+    expect(inputValue(view, 'part-edit-article-number')).toBe('35a')
+    expect(inputValue(view, 'part-edit-name')).toBe('Bolt')
+    expect(view.get('[data-testid="part-edit-current-photo"]').attributes('src')).toBe(
+      '/api/parts/1/thumbnail?v=1',
+    )
+
+    await row(view, '36').get('[data-testid="part-row-edit"]').trigger('click')
+    expect(view.findAll('[data-testid="part-edit-form"]')).toHaveLength(1)
+    expect(inputValue(view, 'part-edit-article-number')).toBe('36')
+    expect(has(view, 'part-edit-no-photo')).toBe(true)
+    expect(changes()).toEqual([])
+  })
+
+  it('opening edit again discards what was typed', async () => {
+    serve(() => [part(1, '35a', 'Bolt')])
+    const view = await mountView()
+
+    await row(view, '35a').get('[data-testid="part-row-edit"]').trigger('click')
+    await view.get('[data-testid="part-edit-name"]').setValue('Typed')
+    await row(view, '35a').get('[data-testid="part-row-edit"]').trigger('click')
+
+    expect(inputValue(view, 'part-edit-name')).toBe('Bolt')
+    expect(changes()).toEqual([])
+  })
+
+  it('saving an edit sends PUT, closes the form and reloads the list', async () => {
+    let list = [part(1, '35a', 'Bolt'), part(2, '36', 'Nut')]
+    const edited = part(1, '37', 'Long bolt')
+    serve(() => list, [json(edited)])
+    const view = await mountView()
+
+    await row(view, '35a').get('[data-testid="part-row-edit"]').trigger('click')
+    await view.get('[data-testid="part-edit-article-number"]').setValue('37')
+    await view.get('[data-testid="part-edit-name"]').setValue('Long bolt')
+    list = [part(2, '36', 'Nut'), edited]
+    await view.get('[data-testid="part-edit-form"]').trigger('submit')
+    await flushPromises()
+
+    expect(changes()).toEqual([['PUT', '/api/parts/1']])
+    expect(has(view, 'part-edit-form')).toBe(false)
+    expect(view.findAll('[data-testid="part-row-number"]').map((n) => n.text())).toEqual([
+      '36',
+      '37',
+    ])
+  })
+
+  it('cancel closes the form and sends nothing', async () => {
+    serve(() => [part(1, '35a', 'Bolt')])
+    const view = await mountView()
+
+    await row(view, '35a').get('[data-testid="part-row-edit"]').trigger('click')
+    await view.get('[data-testid="part-edit-name"]').setValue('Changed')
+    await view.get('[data-testid="part-edit-cancel"]').trigger('click')
+    await flushPromises()
+
+    expect(has(view, 'part-edit-form')).toBe(false)
+    expect(changes()).toEqual([])
+    expect(row(view, '35a').get('[data-testid="part-row-name"]').text()).toBe('Bolt')
+  })
+
+  it('a 404 on save closes the form, shows part-gone and reloads; edit of another part removes it', async () => {
+    let list = [part(1, '35a', 'Bolt'), part(2, '36', 'Nut')]
+    serve(() => list, [gone()])
+    const view = await mountView()
+
+    await row(view, '35a').get('[data-testid="part-row-edit"]').trigger('click')
+    await view.get('[data-testid="part-edit-name"]').setValue('')
+    list = [part(2, '36', 'Nut')]
+    const before = listings()
+    await view.get('[data-testid="part-edit-form"]').trigger('submit')
+    await flushPromises()
+
+    expect(has(view, 'part-edit-form')).toBe(false)
+    expect(has(view, 'part-edit-error')).toBe(false)
+    expect(view.get('[data-testid="part-gone"]').attributes('role')).toBe('alert')
+    expect(listings()).toBe(before + 1)
+    expect(view.findAll('[data-testid="part-row"]')).toHaveLength(1)
+
+    await row(view, '36').get('[data-testid="part-row-edit"]').trigger('click')
+    expect(has(view, 'part-gone')).toBe(false)
+  })
+
+  it('sending the add form removes part-gone', async () => {
+    serve(() => [part(1, '35a', 'Bolt')], [gone(), json(part(2, '36', 'Nut'), 201)])
+    const view = await mountView()
+
+    await row(view, '35a').get('[data-testid="part-row-edit"]').trigger('click')
+    await view.get('[data-testid="part-edit-form"]').trigger('submit')
+    await flushPromises()
+    expect(has(view, 'part-gone')).toBe(true)
+
+    await view.get('[data-testid="part-form"]').trigger('submit')
+    await flushPromises()
+    expect(has(view, 'part-gone')).toBe(false)
   })
 })

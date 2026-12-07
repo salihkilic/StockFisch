@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import PartEditForm from '@/components/PartEditForm.vue'
 import {
   addPart,
   listParts,
@@ -21,6 +22,34 @@ const loadFailed = ref(false)
 
 const photoErrorCodes = ['photoType', 'photoTooLarge']
 
+/** At most one edit form is open at a time. */
+type Panel = { kind: 'none' } | { kind: 'edit'; part: Part; opening: number }
+const panel = ref<Panel>({ kind: 'none' })
+/** Counts openings, so that opening a form again starts it afresh. */
+let openings = 0
+/** Shown after an edit or delete found the part gone; removed only by the next edit, delete or add. */
+const partGone = ref(false)
+
+function openEdit(part: Part) {
+  partGone.value = false
+  panel.value = { kind: 'edit', part, opening: ++openings }
+}
+
+function closePanel() {
+  panel.value = { kind: 'none' }
+}
+
+async function edited() {
+  closePanel()
+  await loadParts()
+}
+
+async function editFoundPartGone() {
+  closePanel()
+  partGone.value = true
+  await loadParts()
+}
+
 async function loadParts() {
   try {
     parts.value = await listParts()
@@ -34,6 +63,7 @@ async function loadParts() {
 
 async function save() {
   errors.value = []
+  partGone.value = false
   saving.value = true
   try {
     const photo = photoInput.value?.files?.[0] ?? null
@@ -111,18 +141,34 @@ onMounted(loadParts)
           </li>
         </ul>
       </div>
-      <button data-testid="part-save" type="submit" :disabled="saving">Save part</button>
+      <button data-testid="part-save" class="main" type="submit" :disabled="saving">
+        Save part
+      </button>
     </form>
   </section>
 
+  <PartEditForm
+    v-if="panel.kind === 'edit'"
+    :key="panel.opening"
+    :part="panel.part"
+    @saved="edited"
+    @cancelled="closePanel"
+    @gone="editFoundPartGone"
+  />
+
   <section aria-labelledby="parts-heading">
     <h2 id="parts-heading">Parts</h2>
+    <p v-if="partGone" data-testid="part-gone" role="alert" class="part-gone">
+      This part no longer exists. It may have been deleted elsewhere; the list now shows the current
+      parts.
+    </p>
     <table data-testid="parts-list" class="parts-list">
       <thead>
         <tr>
           <th scope="col">Photo</th>
           <th scope="col">Article number</th>
           <th scope="col">Name</th>
+          <th scope="col">Actions</th>
         </tr>
       </thead>
       <tbody>
@@ -139,6 +185,16 @@ onMounted(loadParts)
           </td>
           <td data-testid="part-row-number">{{ part.articleNumber }}</td>
           <td data-testid="part-row-name">{{ part.name }}</td>
+          <td class="actions">
+            <button
+              data-testid="part-row-edit"
+              type="button"
+              :aria-label="`Edit ${part.articleNumber} ${part.name}`"
+              @click="openEdit(part)"
+            >
+              Edit
+            </button>
+          </td>
         </tr>
       </tbody>
     </table>
@@ -161,6 +217,32 @@ onMounted(loadParts)
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+
+.main {
+  color: #fff;
+  background: #2b5d84;
+  padding: 0.4rem 0.9rem;
+  border: none;
+  border-radius: 4px;
+  font: inherit;
+  align-self: flex-start;
+}
+
+.main:disabled {
+  opacity: 0.6;
+}
+
+.part-gone {
+  color: #a40000;
+}
+
+.parts-list td.actions {
+  white-space: nowrap;
+}
+
+.parts-list td.actions button + button {
+  margin-left: 0.5rem;
 }
 
 .errors ul {

@@ -24,6 +24,15 @@ export interface PartError {
 export type AddPartResult =
   { kind: 'saved'; part: Part } | { kind: 'refused'; errors: PartError[] } | { kind: 'failed' }
 
+/** What an edit does with the photo: keep it, remove it, or replace it with a newly chosen file. */
+export type PhotoChoice = { kind: 'keep' } | { kind: 'remove' } | { kind: 'replace'; file: File }
+
+export type UpdatePartResult =
+  | { kind: 'saved'; part: Part }
+  | { kind: 'refused'; errors: PartError[] }
+  | { kind: 'gone' }
+  | { kind: 'failed' }
+
 /** All parts, in the order the server gives (natural order of article number). */
 export async function listParts(): Promise<Part[]> {
   const response = await fetch('/api/parts')
@@ -47,6 +56,40 @@ export async function addPart(
     if (response.status === 201) {
       return { kind: 'saved', part: (await response.json()) as Part }
     }
+    if (response.status === 400 || response.status === 409) {
+      const data = (await response.json()) as { errors?: PartError[] }
+      if (Array.isArray(data.errors) && data.errors.length > 0) {
+        return { kind: 'refused', errors: data.errors }
+      }
+    }
+    return { kind: 'failed' }
+  } catch {
+    return { kind: 'failed' }
+  }
+}
+
+/**
+ * Edits a part. Sends the fields as typed and a new file whatever its size; the server tidies and checks them.
+ * A 404 means the part no longer exists.
+ */
+export async function updatePart(
+  id: number,
+  articleNumber: string,
+  name: string,
+  photo: PhotoChoice,
+): Promise<UpdatePartResult> {
+  const body = new FormData()
+  body.append('articleNumber', articleNumber)
+  body.append('name', name)
+  if (photo.kind === 'replace') body.append('photo', photo.file)
+  else if (photo.kind === 'remove') body.append('removePhoto', 'true')
+
+  try {
+    const response = await fetch(`/api/parts/${id}`, { method: 'PUT', body })
+    if (response.status === 200) {
+      return { kind: 'saved', part: (await response.json()) as Part }
+    }
+    if (response.status === 404) return { kind: 'gone' }
     if (response.status === 400 || response.status === 409) {
       const data = (await response.json()) as { errors?: PartError[] }
       if (Array.isArray(data.errors) && data.errors.length > 0) {
