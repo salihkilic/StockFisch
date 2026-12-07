@@ -343,6 +343,7 @@ onMounted(loadPlaces)
   margin: 0;
   padding-left: 1.25rem;
   color: #a40000;
+  list-style: disc;
 }
 
 .message {
