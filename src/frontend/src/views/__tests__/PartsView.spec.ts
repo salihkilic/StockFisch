@@ -409,4 +409,107 @@ describe('PartsView', () => {
     await flushPromises()
     expect(has(view, 'part-gone')).toBe(false)
   })
+
+  it('delete opens a question naming the part; cancel sends nothing', async () => {
+    serve(() => [part(1, '35a', 'Bolt'), part(2, '36', 'Nut')])
+    const view = await mountView()
+
+    expect(view.findAll('[data-testid="part-row-delete"]')).toHaveLength(2)
+    expect(has(view, 'part-delete-confirm')).toBe(false)
+
+    await row(view, '35a').get('[data-testid="part-row-delete"]').trigger('click')
+    const question = view.get('[data-testid="part-delete-question"]').text()
+    expect(question).toContain('35a')
+    expect(question).toContain('Bolt')
+    expect(question).toMatch(/can't be undone/)
+    expect(changes()).toEqual([])
+
+    await view.get('[data-testid="part-delete-cancel"]').trigger('click')
+    await flushPromises()
+    expect(has(view, 'part-delete-confirm')).toBe(false)
+    expect(changes()).toEqual([])
+    expect(view.findAll('[data-testid="part-row"]')).toHaveLength(2)
+  })
+
+  it('delete closes an open edit form, and edit closes an open question', async () => {
+    serve(() => [part(1, '35a', 'Bolt'), part(2, '36', 'Nut')])
+    const view = await mountView()
+
+    await row(view, '35a').get('[data-testid="part-row-edit"]').trigger('click')
+    await view.get('[data-testid="part-edit-name"]').setValue('Typed')
+    await row(view, '36').get('[data-testid="part-row-delete"]').trigger('click')
+    expect(has(view, 'part-edit-form')).toBe(false)
+    expect(view.findAll('[data-testid="part-delete-confirm"]')).toHaveLength(1)
+    expect(view.get('[data-testid="part-delete-question"]').text()).toContain('36 Nut')
+
+    await row(view, '35a').get('[data-testid="part-row-delete"]').trigger('click')
+    expect(view.findAll('[data-testid="part-delete-confirm"]')).toHaveLength(1)
+    expect(view.get('[data-testid="part-delete-question"]').text()).toContain('35a Bolt')
+
+    await row(view, '36').get('[data-testid="part-row-edit"]').trigger('click')
+    expect(has(view, 'part-delete-confirm')).toBe(false)
+    expect(inputValue(view, 'part-edit-name')).toBe('Nut')
+    expect(changes()).toEqual([])
+  })
+
+  it('confirming sends DELETE and reloads the list without the part', async () => {
+    let list = [part(1, '35a', 'Bolt'), part(2, '36', 'Nut')]
+    serve(() => list, [new Response(null, { status: 204 })])
+    const view = await mountView()
+
+    await row(view, '35a').get('[data-testid="part-row-delete"]').trigger('click')
+    list = [part(2, '36', 'Nut')]
+    await view.get('[data-testid="part-delete-confirm-yes"]').trigger('click')
+    await flushPromises()
+
+    expect(changes()).toEqual([['DELETE', '/api/parts/1']])
+    expect(has(view, 'part-delete-confirm')).toBe(false)
+    expect(has(view, 'part-gone')).toBe(false)
+    expect(view.findAll('[data-testid="part-row-number"]').map((n) => n.text())).toEqual(['36'])
+  })
+
+  it('deleting the only part shows "No parts yet."', async () => {
+    let list = [part(1, '35a', 'Bolt')]
+    serve(() => list, [new Response(null, { status: 204 })])
+    const view = await mountView()
+
+    await row(view, '35a').get('[data-testid="part-row-delete"]').trigger('click')
+    list = []
+    await view.get('[data-testid="part-delete-confirm-yes"]').trigger('click')
+    await flushPromises()
+
+    expect(view.findAll('[data-testid="part-row"]')).toHaveLength(0)
+    expect(view.get('[data-testid="parts-empty"]').text()).toBe('No parts yet.')
+  })
+
+  it('a 404 on delete shows part-gone and reloads the list; delete of another part removes it', async () => {
+    let list = [part(1, '35a', 'Bolt'), part(2, '36', 'Nut')]
+    serve(() => list, [gone()])
+    const view = await mountView()
+
+    await row(view, '35a').get('[data-testid="part-row-delete"]').trigger('click')
+    list = [part(2, '36', 'Nut')]
+    await view.get('[data-testid="part-delete-confirm-yes"]').trigger('click')
+    await flushPromises()
+
+    expect(has(view, 'part-delete-confirm')).toBe(false)
+    expect(has(view, 'part-gone')).toBe(true)
+    expect(view.findAll('[data-testid="part-row"]')).toHaveLength(1)
+
+    await row(view, '36').get('[data-testid="part-row-delete"]').trigger('click')
+    expect(has(view, 'part-gone')).toBe(false)
+  })
+
+  it('an unexpected failure keeps the question open with an error', async () => {
+    serve(() => [part(1, '35a', 'Bolt')], [new Response('oops', { status: 500 })])
+    const view = await mountView()
+
+    await row(view, '35a').get('[data-testid="part-row-delete"]').trigger('click')
+    await view.get('[data-testid="part-delete-confirm-yes"]').trigger('click')
+    await flushPromises()
+
+    expect(has(view, 'part-delete-confirm')).toBe(true)
+    expect(has(view, 'part-delete-error')).toBe(true)
+    expect(has(view, 'part-gone')).toBe(false)
+  })
 })

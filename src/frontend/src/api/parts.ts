@@ -102,6 +102,20 @@ export async function updatePart(
   }
 }
 
+export type DeletePartResult = { kind: 'deleted' } | { kind: 'gone' } | { kind: 'failed' }
+
+/** Deletes a part with its photo for good. A 404 means the part no longer exists. */
+export async function deletePart(id: number): Promise<DeletePartResult> {
+  try {
+    const response = await fetch(`/api/parts/${id}`, { method: 'DELETE' })
+    if (response.status === 204) return { kind: 'deleted' }
+    if (response.status === 404) return { kind: 'gone' }
+    return { kind: 'failed' }
+  } catch {
+    return { kind: 'failed' }
+  }
+}
+
 /** The address of a part's list preview; the version makes the browser fetch a replaced photo anew. */
 export function thumbnailUrl(part: Part): string {
   return `/api/parts/${part.id}/thumbnail?v=${part.photo?.version ?? 0}`

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import PartEditForm from '@/components/PartEditForm.vue'
 import {
   addPart,
+  deletePart,
   listParts,
   photoDisplaySize,
   thumbnailUrl,
@@ -22,8 +23,11 @@ const loadFailed = ref(false)
 
 const photoErrorCodes = ['photoType', 'photoTooLarge']
 
-/** At most one edit form is open at a time. */
-type Panel = { kind: 'none' } | { kind: 'edit'; part: Part; opening: number }
+/** At most one edit form or delete question is open at a time, never both. */
+type Panel =
+  | { kind: 'none' }
+  | { kind: 'edit'; part: Part; opening: number }
+  | { kind: 'delete'; part: Part; opening: number }
 const panel = ref<Panel>({ kind: 'none' })
 /** Counts openings, so that opening a form again starts it afresh. */
 let openings = 0
@@ -33,6 +37,35 @@ const partGone = ref(false)
 function openEdit(part: Part) {
   partGone.value = false
   panel.value = { kind: 'edit', part, opening: ++openings }
+}
+
+const deleting = ref(false)
+const deleteFailed = ref(false)
+const deleteCancel = ref<HTMLButtonElement | null>(null)
+
+async function askDelete(part: Part) {
+  partGone.value = false
+  deleteFailed.value = false
+  panel.value = { kind: 'delete', part, opening: ++openings }
+  await nextTick()
+  deleteCancel.value?.focus()
+}
+
+async function confirmDelete(part: Part) {
+  deleteFailed.value = false
+  deleting.value = true
+  try {
+    const result = await deletePart(part.id)
+    if (result.kind === 'failed') {
+      deleteFailed.value = true
+      return
+    }
+    closePanel()
+    if (result.kind === 'gone') partGone.value = true
+    await loadParts()
+  } finally {
+    deleting.value = false
+  }
 }
 
 function closePanel() {
@@ -156,6 +189,41 @@ onMounted(loadParts)
     @gone="editFoundPartGone"
   />
 
+  <section
+    v-if="panel.kind === 'delete'"
+    :key="panel.opening"
+    data-testid="part-delete-confirm"
+    aria-labelledby="delete-part-heading"
+    class="delete-confirm"
+  >
+    <h2 id="delete-part-heading">Delete a part</h2>
+    <p data-testid="part-delete-question">
+      Delete {{ panel.part.articleNumber }} {{ panel.part.name }}? The part and its photo are
+      deleted for good; this can't be undone.
+    </p>
+    <div role="alert" class="errors">
+      <ul v-if="deleteFailed">
+        <li data-testid="part-delete-error">
+          Something went wrong; the part was not deleted. Please try again.
+        </li>
+      </ul>
+    </div>
+    <div class="buttons">
+      <button
+        data-testid="part-delete-confirm-yes"
+        class="main"
+        type="button"
+        :disabled="deleting"
+        @click="confirmDelete(panel.part)"
+      >
+        Delete part
+      </button>
+      <button ref="deleteCancel" data-testid="part-delete-cancel" type="button" @click="closePanel">
+        Cancel
+      </button>
+    </div>
+  </section>
+
   <section aria-labelledby="parts-heading">
     <h2 id="parts-heading">Parts</h2>
     <p v-if="partGone" data-testid="part-gone" role="alert" class="part-gone">
@@ -194,6 +262,14 @@ onMounted(loadParts)
             >
               Edit
             </button>
+            <button
+              data-testid="part-row-delete"
+              type="button"
+              :aria-label="`Delete ${part.articleNumber} ${part.name}`"
+              @click="askDelete(part)"
+            >
+              Delete
+            </button>
           </td>
         </tr>
       </tbody>
@@ -231,6 +307,27 @@ onMounted(loadParts)
 
 .main:disabled {
   opacity: 0.6;
+}
+
+.delete-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 28rem;
+}
+
+.delete-confirm h2 {
+  margin-bottom: 0;
+}
+
+.delete-confirm p {
+  margin: 0;
+}
+
+.buttons {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
 }
 
 .part-gone {
