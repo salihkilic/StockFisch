@@ -44,7 +44,8 @@ export type SetCountResult =
   | { kind: 'gone'; errors: CountError[] }
   | { kind: 'failed' }
 
-export type GetPartResult = { kind: 'found'; part: PartDetail } | { kind: 'gone' } | { kind: 'failed' }
+export type GetPartResult =
+  { kind: 'found'; part: PartDetail } | { kind: 'gone' } | { kind: 'failed' }
 
 /**
  * The place picked for sorting. It lives only in this page's memory: kept while moving between pages in the app,
@@ -96,7 +97,8 @@ export async function setCount(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ count: countText }),
     })
-    if (response.status === 200) return { kind: 'saved', part: (await response.json()) as PartDetail }
+    if (response.status === 200)
+      return { kind: 'saved', part: (await response.json()) as PartDetail }
     if (response.status === 400 || response.status === 404) {
       const errors = await readErrors(response)
       if (errors) return { kind: response.status === 404 ? 'gone' : 'refused', errors }
@@ -111,7 +113,8 @@ export async function setCount(
 export async function getPart(id: number): Promise<GetPartResult> {
   try {
     const response = await fetch(`/api/parts/${id}`)
-    if (response.status === 200) return { kind: 'found', part: (await response.json()) as PartDetail }
+    if (response.status === 200)
+      return { kind: 'found', part: (await response.json()) as PartDetail }
     if (response.status === 404) return { kind: 'gone' }
     return { kind: 'failed' }
   } catch {

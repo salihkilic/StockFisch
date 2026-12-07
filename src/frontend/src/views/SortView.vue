@@ -36,9 +36,7 @@ const matches = computed(() => {
   )
 })
 
-const noMatch = computed(
-  () => findText.value !== '' && !picked.value && matches.value.length === 0,
-)
+const noMatch = computed(() => findText.value !== '' && !picked.value && matches.value.length === 0)
 
 /** Forgets the picked place when it is no longer listed. */
 function dropUnlistedPlace() {
@@ -106,7 +104,10 @@ async function add() {
       }
     } else {
       errors.value = [
-        { code: 'unexpected', message: 'Something went wrong; nothing was added. Please try again.' },
+        {
+          code: 'unexpected',
+          message: 'Something went wrong; nothing was added. Please try again.',
+        },
       ]
     }
   } finally {
@@ -125,8 +126,8 @@ onMounted(loadAll)
     </p>
     <template v-else-if="loaded">
       <p v-if="places.length === 0" data-testid="sort-no-places">
-        There are no places yet. <RouterLink to="/places">Add a place</RouterLink> first, then
-        come back here to add parts to it.
+        There are no places yet. <RouterLink to="/places">Add a place</RouterLink> first, then come
+        back here to add parts to it.
       </p>
       <form v-else data-testid="sort-form" class="form" @submit.prevent="add">
         <div class="field">
@@ -152,7 +153,12 @@ onMounted(loadAll)
           <span class="hint">Article number or name</span>
         </div>
 
-        <ul v-if="matches.length > 0" data-testid="sort-matches" class="matches" aria-label="Matching parts">
+        <ul
+          v-if="matches.length > 0"
+          data-testid="sort-matches"
+          class="matches"
+          aria-label="Matching parts"
+        >
           <li v-for="part in matches" :key="part.id">
             <button data-testid="sort-match" type="button" class="match" @click="pick(part)">
               <span data-testid="sort-match-number" class="number">{{ part.articleNumber }}</span>

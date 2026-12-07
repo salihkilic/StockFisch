@@ -40,6 +40,7 @@ const part = (id: number, articleNumber: string, name: string): Part => ({
   articleNumber,
   name,
   photo: null,
+  total: 0,
 })
 
 async function mountView() {
@@ -143,7 +144,13 @@ describe('SortView', () => {
 
   it('a successful add shows the confirmation, clears find, part and count, keeps the place', async () => {
     serve([
-      json({ partId: 10, articleNumber: '30147', placeId: 2, placeName: 'Sorting box 3', count: 1230 }),
+      json({
+        partId: 10,
+        articleNumber: '30147',
+        placeId: 2,
+        placeName: 'Sorting box 3',
+        count: 1230,
+      }),
     ])
     const view = await mountView()
     await view.get('[data-testid="sort-place"]').setValue('2')
@@ -181,9 +188,9 @@ describe('SortView', () => {
     await flushPromises()
 
     expect(posted()).toEqual([{ placeId: null, partId: null, count: '1,000' }])
-    expect(view.findAll('[data-testid="sort-error"]').map((e) => e.attributes('data-code'))).toEqual(
-      ['placeRequired', 'partRequired', 'addCountInvalid'],
-    )
+    expect(
+      view.findAll('[data-testid="sort-error"]').map((e) => e.attributes('data-code')),
+    ).toEqual(['placeRequired', 'partRequired', 'addCountInvalid'])
     expect(value(view, 'sort-find')).toBe('bo')
     expect(value(view, 'sort-count')).toBe('1,000')
     expect(has(view, 'sort-added')).toBe(false)
