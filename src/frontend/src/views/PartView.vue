@@ -282,5 +282,6 @@ async function save(place: PartPlace) {
   margin: 0;
   padding-left: 1.25rem;
   color: #a40000;
+  list-style: disc;
 }
 </style>
