@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
 import PartsView from '../PartsView.vue'
 import type { Part } from '@/api/parts'
 
@@ -47,7 +47,10 @@ function chooseFile(input: HTMLInputElement, file: File) {
 }
 
 async function mountView() {
-  wrapper = mount(PartsView, { attachTo: document.body })
+  wrapper = mount(PartsView, {
+    attachTo: document.body,
+    global: { stubs: { RouterLink: RouterLinkStub } },
+  })
   await flushPromises()
   return wrapper
 }
@@ -61,11 +64,13 @@ const part = (
   articleNumber: string,
   name: string,
   photo: Part['photo'] = null,
+  total = 0,
 ): Part => ({
   id,
   articleNumber,
   name,
   photo,
+  total,
 })
 
 beforeEach(() => {
@@ -104,6 +109,20 @@ afterEach(() => {
 })
 
 describe('PartsView', () => {
+  it("shows each part's total, 0 included, and links the article number to the part page", async () => {
+    serve(() => [part(2, '35a', 'Bolt', null, 1230), part(1, '130593', 'Spring')])
+    const view = await mountView()
+
+    expect(row(view, '35a').get('[data-testid="part-row-total"]').text()).toBe('1,230')
+    expect(row(view, '130593').get('[data-testid="part-row-total"]').text()).toBe('0')
+    const link = row(view, '35a')
+      .get('[data-testid="part-row-number"]')
+      .getComponent(RouterLinkStub)
+    expect(link.props('to')).toBe('/parts/2')
+    expect(link.text()).toBe('35a')
+    expect(link.attributes('data-testid')).toBe('part-row-open')
+  })
+
   it('shows "No parts yet." and no rows when the catalogue is empty', async () => {
     serve(() => [])
     const view = await mountView()

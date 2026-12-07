@@ -13,6 +13,8 @@ export interface Part {
   articleNumber: string
   name: string
   photo: PartPhoto | null
+  /** The sum of the part's counts over all places. */
+  total: number
 }
 
 export interface PartError {
