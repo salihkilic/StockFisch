@@ -535,4 +535,61 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
         }
         Assert.Equal(1, await fixture.CountPartsAsync());
     }
+
+    // Deleting a part (DELETE /api/parts/{id}).
+
+    private async Task<HttpResponseMessage> Delete(int id) => await Client.DeleteAsync($"/api/parts/{id}");
+
+    [DatabaseFact]
+    public async Task Deleting_removes_the_part_and_its_photo_for_good()
+    {
+        var part = await AddOk("1", "Cam", TestImages.Png(30, 20));
+        var other = await AddOk("2", "Nut");
+
+        var response = await Delete(part.Id);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+        Assert.Equal([other], await List());
+        Assert.Null(await fixture.FindPartAsync(part.Id));
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/parts/{part.Id}/photo")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/parts/{part.Id}/thumbnail")).StatusCode);
+    }
+
+    [DatabaseFact]
+    public async Task Deleting_again_gives_part_gone()
+    {
+        var part = await AddOk("1", "Bolt");
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(part.Id)).StatusCode);
+
+        var again = await Delete(part.Id);
+
+        Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+        var error = Assert.Single(await Errors(again));
+        Assert.Equal(("partGone", "This part no longer exists."), (error.Code, error.Message));
+        Assert.Equal(HttpStatusCode.NotFound, (await Edit(part.Id, "1", "Bolt")).StatusCode);
+    }
+
+    [DatabaseFact]
+    public async Task A_deleted_article_number_is_free_for_adding_and_editing()
+    {
+        var bolt = await AddOk("35a", "Bolt");
+        var nut = await AddOk("36", "Nut");
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(bolt.Id)).StatusCode);
+
+        var added = await AddOk("35A", "New bolt");
+        Assert.Equal("35A", added.ArticleNumber);
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(added.Id)).StatusCode);
+
+        var edited = await EditOk(nut.Id, "35a", "Nut");
+        Assert.Equal("35a", edited.ArticleNumber);
+    }
+
+    [DatabaseFact]
+    public async Task Deleting_the_last_part_leaves_an_empty_list()
+    {
+        var part = await AddOk("1", "Bolt");
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(part.Id)).StatusCode);
+        Assert.Equal("[]", await Client.GetStringAsync("/api/parts"));
+    }
 }

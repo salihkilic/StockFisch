@@ -28,6 +28,7 @@ public static class PartsEndpoints
 
         parts.MapPost("", AddPart).DisableAntiforgery();
         parts.MapPut("/{id:int}", EditPart).DisableAntiforgery();
+        parts.MapDelete("/{id:int}", DeletePart);
         parts.MapGet("", ListParts);
         parts.MapGet("/{id:int}/photo", GetPhoto);
         parts.MapGet("/{id:int}/thumbnail", GetThumbnail);
@@ -195,6 +196,13 @@ public static class PartsEndpoints
         }
 
         return Results.Ok(ToResponse(part));
+    }
+
+    /// <summary>Deletes the part for good; its photo and thumbnail are in its row and go with it.</summary>
+    private static async Task<IResult> DeletePart(int id, StockFischDb db, CancellationToken cancellationToken)
+    {
+        var deleted = await db.Parts.Where(p => p.Id == id).ExecuteDeleteAsync(cancellationToken);
+        return deleted == 1 ? Results.NoContent() : Gone();
     }
 
     private static IResult Refuse(List<PartError> errors)
