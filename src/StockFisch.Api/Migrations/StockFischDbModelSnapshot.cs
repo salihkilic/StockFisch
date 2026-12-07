@@ -50,6 +50,9 @@ namespace StockFisch.Api.Migrations
                     b.Property<int?>("PhotoHeight")
                         .HasColumnType("integer");
 
+                    b.Property<int>("PhotoVersion")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("PhotoWidth")
                         .HasColumnType("integer");
 

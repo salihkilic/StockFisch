@@ -19,4 +19,7 @@ public class Part
     public int? PhotoWidth { get; set; }
     public int? PhotoHeight { get; set; }
     public byte[]? Thumbnail { get; set; }
+
+    /// <summary>Goes up by one whenever the photo is replaced or removed, so a browser never shows a stale photo.</summary>
+    public int PhotoVersion { get; set; }
 }

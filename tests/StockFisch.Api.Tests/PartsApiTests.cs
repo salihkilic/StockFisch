@@ -20,7 +20,7 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
 
     public Task DisposeAsync() => Task.CompletedTask;
 
-    private record PhotoSize(int Width, int Height);
+    private record PhotoSize(int Width, int Height, int Version);
     private record PartJson(int Id, string ArticleNumber, string Name, PhotoSize? Photo);
     private record ExistingPartJson(string ArticleNumber, string Name);
     private record ErrorJson(string Code, string Message, ExistingPartJson? ExistingPart);
@@ -88,12 +88,43 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
     }
 
     [DatabaseFact]
+    public async Task A_photo_has_width_height_and_version_0_in_the_raw_json()
+    {
+        var created = await Add("1", "Cam", TestImages.Png(30, 20));
+        using (var doc = JsonDocument.Parse(await created.Content.ReadAsStringAsync()))
+        {
+            var photo = doc.RootElement.GetProperty("photo");
+            Assert.Equal(["width", "height", "version"], photo.EnumerateObject().Select(p => p.Name));
+            Assert.Equal(0, photo.GetProperty("version").GetInt32());
+        }
+
+        using var listed = JsonDocument.Parse(await Client.GetStringAsync("/api/parts"));
+        var listedPhoto = listed.RootElement[0].GetProperty("photo");
+        Assert.Equal(["width", "height", "version"], listedPhoto.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(30, listedPhoto.GetProperty("width").GetInt32());
+        Assert.Equal(20, listedPhoto.GetProperty("height").GetInt32());
+        Assert.Equal(0, listedPhoto.GetProperty("version").GetInt32());
+    }
+
+    [DatabaseFact]
+    public async Task Photo_and_thumbnail_ignore_a_query_and_are_not_cached()
+    {
+        var part = await AddOk("1", "Cam", TestImages.Png(30, 20));
+        foreach (var address in new[] { $"/api/parts/{part.Id}/photo?v=0", $"/api/parts/{part.Id}/thumbnail?v=7&x=y" })
+        {
+            var response = await Client.GetAsync(address);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoCache, address);
+        }
+    }
+
+    [DatabaseFact]
     public async Task A_part_with_a_photo_serves_its_photo_and_preview()
     {
         var png = TestImages.Png(300, 200);
         var part = await AddOk("31982", "Spring cam", png);
 
-        Assert.Equal(new PhotoSize(300, 200), part.Photo);
+        Assert.Equal(new PhotoSize(300, 200, 0), part.Photo);
 
         var photo = await Client.GetAsync($"/api/parts/{part.Id}/photo");
         Assert.Equal(HttpStatusCode.OK, photo.StatusCode);
@@ -129,7 +160,7 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
         Assert.True(bytes.Length <= 2_097_152);
         Assert.IsType<PngFormat>(Image.DetectFormat(bytes));
         var info = Image.Identify(bytes);
-        Assert.Equal(new PhotoSize(info.Width, info.Height), part.Photo);
+        Assert.Equal(new PhotoSize(info.Width, info.Height, 0), part.Photo);
         Assert.True(info.Width < 1200);
         Assert.Equal(part.Photo, Assert.Single(await List()).Photo);
     }
@@ -313,5 +344,252 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
     {
         Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync("/api/parts/999999/photo")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync("/api/parts/999999/thumbnail")).StatusCode);
+    }
+
+    // Editing a part (PUT /api/parts/{id}).
+
+    private static MultipartFormDataContent EditForm(string? articleNumber, string? name, byte[]? photo = null, string? removePhoto = null, string fileName = "photo.png")
+    {
+        var form = Form(articleNumber, name, photo, fileName);
+        if (removePhoto is not null) form.Add(new StringContent(removePhoto, Encoding.UTF8), "removePhoto");
+        return form;
+    }
+
+    private async Task<HttpResponseMessage> Edit(int id, string? articleNumber, string? name, byte[]? photo = null, string? removePhoto = null, string fileName = "photo.png") =>
+        await Client.PutAsync($"/api/parts/{id}", EditForm(articleNumber, name, photo, removePhoto, fileName));
+
+    private async Task<PartJson> EditOk(int id, string articleNumber, string name, byte[]? photo = null, string? removePhoto = null)
+    {
+        var response = await Edit(id, articleNumber, name, photo, removePhoto);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<PartJson>())!;
+    }
+
+    private async Task AssertUnchanged(PartJson before)
+    {
+        var stored = await fixture.FindPartAsync(before.Id);
+        Assert.NotNull(stored);
+        Assert.Equal(before, Assert.Single(await List(), p => p.Id == before.Id));
+        if (before.Photo is not null) Assert.Equal(HttpStatusCode.OK, (await Client.GetAsync($"/api/parts/{before.Id}/photo")).StatusCode);
+    }
+
+    [DatabaseFact]
+    public async Task Editing_saves_the_new_values_under_the_same_id_and_resorts()
+    {
+        var first = await AddOk("1", "Bolt");
+        await AddOk("2", "Nut");
+
+        var edited = await EditOk(first.Id, "3", "Long bolt");
+
+        Assert.Equal(new PartJson(first.Id, "3", "Long bolt", null), edited);
+        Assert.Equal(["2", "3"], (await List()).Select(p => p.ArticleNumber));
+        Assert.Equal(edited, (await List())[1]);
+        Assert.Equal(2, await fixture.CountPartsAsync());
+    }
+
+    [DatabaseFact]
+    public async Task The_own_article_number_unchanged_or_recased_is_accepted_as_typed()
+    {
+        var part = await AddOk("35a", "Bolt");
+
+        Assert.Equal("35a", (await EditOk(part.Id, "35a", "Bolt 2")).ArticleNumber);
+        var recased = await EditOk(part.Id, " 35A ", "Bolt 3");
+        Assert.Equal("35A", recased.ArticleNumber);
+        Assert.Equal("35A", Assert.Single(await List()).ArticleNumber);
+    }
+
+    [DatabaseFact]
+    public async Task An_article_number_of_another_part_is_refused_first_naming_it()
+    {
+        await AddOk("35a", "Bolt");
+        var other = await AddOk("36", "Nut");
+
+        var response = await Edit(other.Id, "35A", "");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var errors = await Errors(response);
+        Assert.Equal(["articleNumberTaken", "nameRequired"], errors.Select(e => e.Code));
+        Assert.Equal("Article number \"35a\" is already in the catalogue: Bolt.", errors[0].Message);
+        Assert.Equal(new ExistingPartJson("35a", "Bolt"), errors[0].ExistingPart);
+        await AssertUnchanged(other);
+    }
+
+    [DatabaseFact]
+    public async Task Editing_tidies_and_checks_fields_as_adding_does()
+    {
+        var part = await AddOk("1", "Bolt");
+
+        var tidied = await EditOk(part.Id, " a\r\nb ", "x\ny ");
+        Assert.Equal(("a b", "x y"), (tidied.ArticleNumber, tidied.Name));
+
+        var required = await Edit(part.Id, " \n ", "\r\n");
+        Assert.Equal(HttpStatusCode.BadRequest, required.StatusCode);
+        var requiredErrors = await Errors(required);
+        Assert.Equal(["articleNumberRequired", "nameRequired"], requiredErrors.Select(e => e.Code));
+        Assert.Equal(["Article number is required.", "Name is required."], requiredErrors.Select(e => e.Message));
+
+        var number20 = string.Concat(Enumerable.Repeat("👨‍👩‍👧", 20));
+        var name100 = string.Concat(Enumerable.Repeat("😀", 100));
+        var atLimit = await EditOk(part.Id, number20, name100);
+        Assert.Equal((number20, name100), (atLimit.ArticleNumber, atLimit.Name));
+
+        var tooLong = await Edit(part.Id, number20 + "1", name100 + "x");
+        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        var tooLongErrors = await Errors(tooLong);
+        Assert.Equal(["articleNumberTooLong", "nameTooLong"], tooLongErrors.Select(e => e.Code));
+        Assert.Equal(["Article number has at most 20 characters.", "Name has at most 100 characters."], tooLongErrors.Select(e => e.Message));
+
+        var veryLong = await Edit(part.Id, new string('1', 200_000), new string('n', 200_000));
+        Assert.Equal(["articleNumberTooLong", "nameTooLong"], (await Errors(veryLong)).Select(e => e.Code));
+
+        await AssertUnchanged(atLimit);
+    }
+
+    [DatabaseFact]
+    public async Task Editing_with_a_body_that_is_not_a_form_is_refused()
+    {
+        var part = await AddOk("1", "Bolt");
+        var response = await Client.PutAsync($"/api/parts/{part.Id}", new StringContent("{}", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(["articleNumberRequired", "nameRequired"], (await Errors(response)).Select(e => e.Code));
+        await AssertUnchanged(part);
+    }
+
+    [DatabaseFact]
+    public async Task A_bad_or_too_large_photo_is_refused_and_the_old_photo_stays()
+    {
+        var png = TestImages.Png(300, 200);
+        var part = await AddOk("1", "Cam", png);
+
+        var badType = await Edit(part.Id, "1", "Cam", TestImages.Gif(20, 20), removePhoto: "true");
+        Assert.Equal(HttpStatusCode.BadRequest, badType.StatusCode);
+        var typeError = Assert.Single(await Errors(badType));
+        Assert.Equal(("photoType", "Only JPEG, PNG and WebP photos are accepted."), (typeError.Code, typeError.Message));
+
+        var tooLarge = await Edit(part.Id, "1", "Cam", TestImages.PadPng(png, 10_485_761));
+        Assert.Equal(HttpStatusCode.BadRequest, tooLarge.StatusCode);
+        var sizeError = Assert.Single(await Errors(tooLarge));
+        Assert.Equal(("photoTooLarge", "A photo may be at most 10 MB."), (sizeError.Code, sizeError.Message));
+
+        var big = await Edit(part.Id, "1", "", new byte[20 * 1024 * 1024], fileName: "big.bin");
+        Assert.Equal(["nameRequired", "photoType", "photoTooLarge"], (await Errors(big)).Select(e => e.Code));
+
+        await AssertUnchanged(part);
+        Assert.Equal(png, await Client.GetByteArrayAsync($"/api/parts/{part.Id}/photo"));
+    }
+
+    [DatabaseFact]
+    public async Task The_photo_is_kept_replaced_or_removed()
+    {
+        var png = TestImages.Png(300, 200);
+        var part = await AddOk("1", "Cam", png);
+        var oldThumbnail = await Client.GetByteArrayAsync($"/api/parts/{part.Id}/thumbnail");
+
+        var kept = await EditOk(part.Id, "1", "Cam kept");
+        Assert.Equal(new PhotoSize(300, 200, 0), kept.Photo);
+        Assert.Equal(png, await Client.GetByteArrayAsync($"/api/parts/{part.Id}/photo"));
+
+        var notTrue = await EditOk(part.Id, "1", "Cam", removePhoto: "yes");
+        Assert.Equal(new PhotoSize(300, 200, 0), notTrue.Photo);
+
+        var jpeg = TestImages.Jpeg(40, 60);
+        var replaced = await EditOk(part.Id, "1", "Cam", jpeg, removePhoto: "true");
+        Assert.Equal(new PhotoSize(40, 60, 1), replaced.Photo);
+        var photo = await Client.GetAsync($"/api/parts/{part.Id}/photo");
+        Assert.Equal("image/jpeg", photo.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(jpeg, await photo.Content.ReadAsByteArrayAsync());
+        Assert.NotEqual(oldThumbnail, await Client.GetByteArrayAsync($"/api/parts/{part.Id}/thumbnail"));
+        Assert.Equal(replaced, Assert.Single(await List()));
+
+        var removed = await EditOk(part.Id, "1", "Cam", removePhoto: " TRUE ");
+        Assert.Null(removed.Photo);
+        Assert.Null(Assert.Single(await List()).Photo);
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/parts/{part.Id}/photo")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/parts/{part.Id}/thumbnail")).StatusCode);
+        var stored = await fixture.FindPartAsync(part.Id);
+        Assert.Equal(2, stored!.PhotoVersion);
+        Assert.Null(stored.Thumbnail);
+
+        var again = await EditOk(part.Id, "1", "Cam", TestImages.Png(10, 10));
+        Assert.Equal(new PhotoSize(10, 10, 3), again.Photo);
+    }
+
+    [DatabaseFact]
+    public async Task Editing_an_unknown_part_gives_only_part_gone()
+    {
+        await AddOk("35a", "Bolt");
+        const int unknown = 999_999;
+
+        foreach (var response in new[]
+        {
+            await Edit(unknown, "1", "Fine"),
+            await Edit(unknown, "", ""),
+            await Edit(unknown, new string('1', 30), new string('n', 200)),
+            await Edit(unknown, "35A", "Taken", TestImages.Gif(5, 5)),
+            await Client.PutAsync($"/api/parts/{unknown}", new StringContent("{}", Encoding.UTF8, "application/json")),
+        })
+        {
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var error = Assert.Single(await Errors(response));
+            Assert.Equal(("partGone", "This part no longer exists."), (error.Code, error.Message));
+        }
+        Assert.Equal(1, await fixture.CountPartsAsync());
+    }
+
+    // Deleting a part (DELETE /api/parts/{id}).
+
+    private async Task<HttpResponseMessage> Delete(int id) => await Client.DeleteAsync($"/api/parts/{id}");
+
+    [DatabaseFact]
+    public async Task Deleting_removes_the_part_and_its_photo_for_good()
+    {
+        var part = await AddOk("1", "Cam", TestImages.Png(30, 20));
+        var other = await AddOk("2", "Nut");
+
+        var response = await Delete(part.Id);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+        Assert.Equal([other], await List());
+        Assert.Null(await fixture.FindPartAsync(part.Id));
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/parts/{part.Id}/photo")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync($"/api/parts/{part.Id}/thumbnail")).StatusCode);
+    }
+
+    [DatabaseFact]
+    public async Task Deleting_again_gives_part_gone()
+    {
+        var part = await AddOk("1", "Bolt");
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(part.Id)).StatusCode);
+
+        var again = await Delete(part.Id);
+
+        Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+        var error = Assert.Single(await Errors(again));
+        Assert.Equal(("partGone", "This part no longer exists."), (error.Code, error.Message));
+        Assert.Equal(HttpStatusCode.NotFound, (await Edit(part.Id, "1", "Bolt")).StatusCode);
+    }
+
+    [DatabaseFact]
+    public async Task A_deleted_article_number_is_free_for_adding_and_editing()
+    {
+        var bolt = await AddOk("35a", "Bolt");
+        var nut = await AddOk("36", "Nut");
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(bolt.Id)).StatusCode);
+
+        var added = await AddOk("35A", "New bolt");
+        Assert.Equal("35A", added.ArticleNumber);
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(added.Id)).StatusCode);
+
+        var edited = await EditOk(nut.Id, "35a", "Nut");
+        Assert.Equal("35a", edited.ArticleNumber);
+    }
+
+    [DatabaseFact]
+    public async Task Deleting_the_last_part_leaves_an_empty_list()
+    {
+        var part = await AddOk("1", "Bolt");
+        Assert.Equal(HttpStatusCode.NoContent, (await Delete(part.Id)).StatusCode);
+        Assert.Equal("[]", await Client.GetStringAsync("/api/parts"));
     }
 }
