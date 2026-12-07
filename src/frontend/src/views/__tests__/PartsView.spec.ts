@@ -88,7 +88,10 @@ describe('PartsView', () => {
   })
 
   it('shows rows in server order, without an image for a part without a photo', async () => {
-    serve(() => [part(2, '35a', 'Bolt', { width: 800, height: 600 }), part(1, '130593', 'Spring')])
+    serve(() => [
+      part(2, '35a', 'Bolt', { width: 800, height: 600, version: 3 }),
+      part(1, '130593', 'Spring'),
+    ])
     const view = await mountView()
 
     const rows = view.findAll('[data-testid="part-row"]')
@@ -101,7 +104,7 @@ describe('PartsView', () => {
       'Spring',
     ])
     expect(rows[0]!.get('[data-testid="part-row-photo"]').attributes('src')).toBe(
-      '/api/parts/2/thumbnail',
+      '/api/parts/2/thumbnail?v=3',
     )
     expect(rows[1]!.find('[data-testid="part-row-photo"]').exists()).toBe(false)
     expect(view.find('[data-testid="parts-empty"]').exists()).toBe(false)
@@ -109,10 +112,10 @@ describe('PartsView', () => {
 
   it('sizes photos to fit within 64 x 64, never enlarged', async () => {
     serve(() => [
-      part(1, '1', 'Wide', { width: 800, height: 600 }),
-      part(2, '2', 'Tall', { width: 300, height: 900 }),
-      part(3, '3', 'Small', { width: 40, height: 30 }),
-      part(4, '4', 'Thin', { width: 1000, height: 1 }),
+      part(1, '1', 'Wide', { width: 800, height: 600, version: 0 }),
+      part(2, '2', 'Tall', { width: 300, height: 900, version: 0 }),
+      part(3, '3', 'Small', { width: 40, height: 30, version: 0 }),
+      part(4, '4', 'Thin', { width: 1000, height: 1, version: 0 }),
     ])
     const view = await mountView()
 
@@ -259,7 +262,7 @@ describe('PartsView', () => {
     await flushPromises()
     expect(view.findAll('[data-testid="part-form-error"]')).toHaveLength(0)
 
-    const added = part(1, '35A', 'Bolt', { width: 40, height: 30 })
+    const added = part(1, '35A', 'Bolt', { width: 40, height: 30, version: 0 })
     saved.push(added)
     answerSecond(json(added, 201))
     await flushPromises()

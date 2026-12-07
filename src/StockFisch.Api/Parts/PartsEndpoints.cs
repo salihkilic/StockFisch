@@ -8,8 +8,8 @@ using StockFisch.Api.Data;
 
 namespace StockFisch.Api.Parts;
 
-/// <summary>The size of a part's kept photo, as displayed.</summary>
-public record PhotoSize(int Width, int Height);
+/// <summary>The size of a part's kept photo, as displayed, and its version, which changes whenever the photo is replaced or removed.</summary>
+public record PhotoSize(int Width, int Height, int Version);
 
 /// <summary>A part as the API returns it.</summary>
 public record PartResponse(int Id, string ArticleNumber, string Name, PhotoSize? Photo);
@@ -113,7 +113,7 @@ public static class PartsEndpoints
             return Refuse([existing]);
         }
 
-        return Results.Created($"/api/parts/{part.Id}", ToResponse(part.Id, part.ArticleNumber, part.Name, part.PhotoWidth, part.PhotoHeight));
+        return Results.Created($"/api/parts/{part.Id}", ToResponse(part));
     }
 
     private static IResult Refuse(List<PartError> errors)
@@ -238,17 +238,22 @@ public static class PartsEndpoints
     {
         var parts = await db.Parts
             .AsNoTracking()
-            .Select(p => new { p.Id, p.ArticleNumber, p.Name, p.PhotoWidth, p.PhotoHeight })
+            .Select(p => new { p.Id, p.ArticleNumber, p.Name, p.PhotoWidth, p.PhotoHeight, p.PhotoVersion })
             .ToListAsync(cancellationToken);
 
         return Results.Ok(parts
             .OrderBy(p => p.ArticleNumber, NaturalArticleNumberComparer.Instance)
-            .Select(p => ToResponse(p.Id, p.ArticleNumber, p.Name, p.PhotoWidth, p.PhotoHeight))
+            .Select(p => ToResponse(p.Id, p.ArticleNumber, p.Name, p.PhotoWidth, p.PhotoHeight, p.PhotoVersion))
             .ToList());
     }
 
-    private static async Task<IResult> GetPhoto(int id, StockFischDb db, CancellationToken cancellationToken)
+    /// <summary>Photos are served with no-cache: the browser asks again each time, so a replaced photo never shows stale.</summary>
+    private static void NoCache(HttpContext context) =>
+        context.Response.Headers.CacheControl = "no-cache";
+
+    private static async Task<IResult> GetPhoto(int id, HttpContext context, StockFischDb db, CancellationToken cancellationToken)
     {
+        NoCache(context);
         var photo = await db.Parts
             .Where(p => p.Id == id && p.Photo != null)
             .Select(p => new { p.Photo, p.PhotoContentType })
@@ -256,8 +261,9 @@ public static class PartsEndpoints
         return photo is null ? Results.NotFound() : Results.File(photo.Photo!, photo.PhotoContentType);
     }
 
-    private static async Task<IResult> GetThumbnail(int id, StockFischDb db, CancellationToken cancellationToken)
+    private static async Task<IResult> GetThumbnail(int id, HttpContext context, StockFischDb db, CancellationToken cancellationToken)
     {
+        NoCache(context);
         var thumbnail = await db.Parts
             .Where(p => p.Id == id && p.Thumbnail != null)
             .Select(p => p.Thumbnail)
@@ -265,6 +271,9 @@ public static class PartsEndpoints
         return thumbnail is null ? Results.NotFound() : Results.File(thumbnail, "image/png");
     }
 
-    private static PartResponse ToResponse(int id, string articleNumber, string name, int? width, int? height) =>
-        new(id, articleNumber, name, width is { } w && height is { } h ? new PhotoSize(w, h) : null);
+    private static PartResponse ToResponse(Part part) =>
+        ToResponse(part.Id, part.ArticleNumber, part.Name, part.PhotoWidth, part.PhotoHeight, part.PhotoVersion);
+
+    private static PartResponse ToResponse(int id, string articleNumber, string name, int? width, int? height, int version) =>
+        new(id, articleNumber, name, width is { } w && height is { } h ? new PhotoSize(w, h, version) : null);
 }

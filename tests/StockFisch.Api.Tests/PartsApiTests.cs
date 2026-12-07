@@ -20,7 +20,7 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
 
     public Task DisposeAsync() => Task.CompletedTask;
 
-    private record PhotoSize(int Width, int Height);
+    private record PhotoSize(int Width, int Height, int Version);
     private record PartJson(int Id, string ArticleNumber, string Name, PhotoSize? Photo);
     private record ExistingPartJson(string ArticleNumber, string Name);
     private record ErrorJson(string Code, string Message, ExistingPartJson? ExistingPart);
@@ -88,12 +88,43 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
     }
 
     [DatabaseFact]
+    public async Task A_photo_has_width_height_and_version_0_in_the_raw_json()
+    {
+        var created = await Add("1", "Cam", TestImages.Png(30, 20));
+        using (var doc = JsonDocument.Parse(await created.Content.ReadAsStringAsync()))
+        {
+            var photo = doc.RootElement.GetProperty("photo");
+            Assert.Equal(["width", "height", "version"], photo.EnumerateObject().Select(p => p.Name));
+            Assert.Equal(0, photo.GetProperty("version").GetInt32());
+        }
+
+        using var listed = JsonDocument.Parse(await Client.GetStringAsync("/api/parts"));
+        var listedPhoto = listed.RootElement[0].GetProperty("photo");
+        Assert.Equal(["width", "height", "version"], listedPhoto.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(30, listedPhoto.GetProperty("width").GetInt32());
+        Assert.Equal(20, listedPhoto.GetProperty("height").GetInt32());
+        Assert.Equal(0, listedPhoto.GetProperty("version").GetInt32());
+    }
+
+    [DatabaseFact]
+    public async Task Photo_and_thumbnail_ignore_a_query_and_are_not_cached()
+    {
+        var part = await AddOk("1", "Cam", TestImages.Png(30, 20));
+        foreach (var address in new[] { $"/api/parts/{part.Id}/photo?v=0", $"/api/parts/{part.Id}/thumbnail?v=7&x=y" })
+        {
+            var response = await Client.GetAsync(address);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoCache, address);
+        }
+    }
+
+    [DatabaseFact]
     public async Task A_part_with_a_photo_serves_its_photo_and_preview()
     {
         var png = TestImages.Png(300, 200);
         var part = await AddOk("31982", "Spring cam", png);
 
-        Assert.Equal(new PhotoSize(300, 200), part.Photo);
+        Assert.Equal(new PhotoSize(300, 200, 0), part.Photo);
 
         var photo = await Client.GetAsync($"/api/parts/{part.Id}/photo");
         Assert.Equal(HttpStatusCode.OK, photo.StatusCode);
@@ -129,7 +160,7 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
         Assert.True(bytes.Length <= 2_097_152);
         Assert.IsType<PngFormat>(Image.DetectFormat(bytes));
         var info = Image.Identify(bytes);
-        Assert.Equal(new PhotoSize(info.Width, info.Height), part.Photo);
+        Assert.Equal(new PhotoSize(info.Width, info.Height, 0), part.Photo);
         Assert.True(info.Width < 1200);
         Assert.Equal(part.Photo, Assert.Single(await List()).Photo);
     }

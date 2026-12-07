@@ -3,11 +3,16 @@ export interface PhotoSize {
   height: number
 }
 
+/** A saved photo: its displayed size and its version, which changes whenever it is replaced or removed. */
+export interface PartPhoto extends PhotoSize {
+  version: number
+}
+
 export interface Part {
   id: number
   articleNumber: string
   name: string
-  photo: PhotoSize | null
+  photo: PartPhoto | null
 }
 
 export interface PartError {
@@ -52,6 +57,11 @@ export async function addPart(
   } catch {
     return { kind: 'failed' }
   }
+}
+
+/** The address of a part's list preview; the version makes the browser fetch a replaced photo anew. */
+export function thumbnailUrl(part: Part): string {
+  return `/api/parts/${part.id}/thumbnail?v=${part.photo?.version ?? 0}`
 }
 
 /** The size to show a photo at: scaled down to fit within 64 x 64, keeping its proportions, never enlarged. */

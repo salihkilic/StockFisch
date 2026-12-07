@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { addPart, listParts, photoDisplaySize, type Part, type PartError } from '@/api/parts'
+import {
+  addPart,
+  listParts,
+  photoDisplaySize,
+  thumbnailUrl,
+  type Part,
+  type PartError,
+} from '@/api/parts'
 
 const articleNumber = ref('')
 const name = ref('')
@@ -124,7 +131,7 @@ onMounted(loadParts)
             <img
               v-if="part.photo"
               data-testid="part-row-photo"
-              :src="`/api/parts/${part.id}/thumbnail`"
+              :src="thumbnailUrl(part)"
               :width="photoDisplaySize(part.photo).width"
               :height="photoDisplaySize(part.photo).height"
               :alt="`Photo of ${part.name}`"
