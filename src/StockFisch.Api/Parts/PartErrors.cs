@@ -27,6 +27,9 @@ public static class PartErrors
     public const string PhotoType = "photoType";
     public const string PhotoTooLarge = "photoTooLarge";
 
+    /// <summary>The part to edit or delete no longer exists; never combined with other errors, so outside the fixed order.</summary>
+    public const string PartGone = "partGone";
+
     private static readonly string[] FixedOrder =
     [
         ArticleNumberTaken,
@@ -59,4 +62,5 @@ public static class PartErrors
     public static PartError NameTooLongError() => new(NameTooLong, "Name has at most 100 characters.");
     public static PartError PhotoTypeError() => new(PhotoType, "Only JPEG, PNG and WebP photos are accepted.");
     public static PartError PhotoTooLargeError() => new(PhotoTooLarge, "A photo may be at most 10 MB.");
+    public static PartError PartGoneError() => new(PartGone, "This part no longer exists.");
 }

@@ -18,6 +18,13 @@ public sealed class PartsApiFixture : WebApplicationFactory<Program>
         await db.Parts.ExecuteDeleteAsync();
     }
 
+    /// <summary>The part as stored, photo bytes included; null when there is none with this id.</summary>
+    public async Task<Part?> FindPartAsync(int id)
+    {
+        using var scope = Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<StockFischDb>().Parts.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id);
+    }
+
     public async Task<int> CountPartsAsync()
     {
         using var scope = Services.CreateScope();
