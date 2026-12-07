@@ -207,6 +207,10 @@ onMounted(loadAll)
 </template>
 
 <style scoped>
+a {
+  color: #2b5d84;
+}
+
 .form {
   display: flex;
   flex-direction: column;
