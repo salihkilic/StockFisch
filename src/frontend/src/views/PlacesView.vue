@@ -249,12 +249,7 @@ onMounted(loadPlaces)
             </ul>
           </div>
           <div class="buttons">
-            <button
-              data-testid="place-edit-save"
-              class="main"
-              type="submit"
-              :disabled="editSaving"
-            >
+            <button data-testid="place-edit-save" class="main" type="submit" :disabled="editSaving">
               Save place
             </button>
             <button data-testid="place-edit-cancel" type="button" @click="closePanel">
