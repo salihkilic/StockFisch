@@ -14,6 +14,11 @@ const router = createRouter({
       name: 'places',
       component: () => import('../views/PlacesView.vue'),
     },
+    {
+      path: '/sort',
+      name: 'sort',
+      component: () => import('../views/SortView.vue'),
+    },
   ],
 })
 
