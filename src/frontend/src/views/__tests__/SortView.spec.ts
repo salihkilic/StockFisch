@@ -250,7 +250,7 @@ describe('SortView', () => {
     expect(has(view, 'sort-form')).toBe(false)
   })
 
-  it('a partGone answer reloads the parts and drops the picked part, keeping find and count', async () => {
+  it('a partGone answer reloads the parts and drops the picked part and count, keeping find', async () => {
     serve([json({ errors: [{ code: 'partGone', message: 'This part no longer exists.' }] }, 404)])
     const view = await mountView()
     await view.get('[data-testid="sort-place"]').setValue('1')
@@ -262,11 +262,42 @@ describe('SortView', () => {
 
     expect(has(view, 'sort-picked')).toBe(false)
     expect(value(view, 'sort-find')).toBe('30147')
-    expect(value(view, 'sort-count')).toBe('5')
+    expect(value(view, 'sort-count')).toBe('')
     expect(has(view, 'sort-matches')).toBe(false)
     expect(has(view, 'sort-no-match')).toBe(true)
     expect(view.get('[data-testid="sort-error"]').attributes('data-code')).toBe('partGone')
     expect(value(view, 'sort-place')).toBe('1')
+  })
+
+  it('a gone answer shows only the gone codes and no-places keeps them', async () => {
+    places = [place(1, 'Box 2')]
+    serve([
+      json(
+        {
+          errors: [
+            { code: 'placeGone', message: 'P' },
+            { code: 'addCountInvalid', message: 'C' },
+            { code: 'partGone', message: 'Q' },
+          ],
+        },
+        404,
+      ),
+    ])
+    const view = await mountView()
+    await view.get('[data-testid="sort-place"]').setValue('1')
+    await pickPart(view, '30147', '30147')
+    await view.get('[data-testid="sort-count"]').setValue('5')
+    places = []
+    parts = parts.filter((p) => p.id !== 10)
+    await view.get('[data-testid="sort-form"]').trigger('submit')
+    await flushPromises()
+    expect(view.findAll('[data-testid="sort-error"]').map((e) => e.attributes('data-code'))).toEqual([
+      'placeGone',
+      'partGone',
+    ])
+    expect(has(view, 'sort-no-places')).toBe(true)
+    expect(has(view, 'sort-form')).toBe(false)
+    expect(has(view, 'sort-picked')).toBe(false)
   })
 
   it('remounting keeps the picked place but starts with empty find, part and count', async () => {

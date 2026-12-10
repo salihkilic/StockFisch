@@ -88,16 +88,20 @@ async function add() {
     } else if (result.kind === 'refused') {
       errors.value = result.errors
     } else if (result.kind === 'gone') {
-      errors.value = result.errors
-      const codes = result.errors.map((e) => e.code)
+      const goneErrors = result.errors.filter((e) => e.code === 'placeGone' || e.code === 'partGone')
+      errors.value = goneErrors
+      const codes = goneErrors.map((e) => e.code)
+      if (codes.includes('partGone')) {
+        picked.value = null
+        countText.value = ''
+      }
+      if (codes.includes('placeGone')) sortPlaceId.value = null
       try {
-        if (codes.includes('placeGone')) {
-          sortPlaceId.value = null
-          await loadPlaces()
-        }
-        if (codes.includes('partGone')) {
+        await Promise.all([loadPlaces(), loadParts()])
+        const stillPicked = picked.value
+        if (stillPicked && !parts.value.some((p) => p.id === stillPicked.id)) {
           picked.value = null
-          await loadParts()
+          countText.value = ''
         }
       } catch {
         loadFailed.value = true
@@ -183,18 +187,6 @@ onMounted(loadAll)
           />
         </div>
 
-        <div role="alert" class="errors">
-          <ul v-if="errors.length > 0">
-            <li
-              v-for="(error, index) in errors"
-              :key="`${index}-${error.code}`"
-              data-testid="sort-error"
-              :data-code="error.code"
-            >
-              {{ error.message }}
-            </li>
-          </ul>
-        </div>
         <button data-testid="sort-add" class="main" type="submit" :disabled="saving">
           Add to count
         </button>
@@ -202,6 +194,18 @@ onMounted(loadAll)
           <span v-if="added" data-testid="sort-added">{{ added }}</span>
         </p>
       </form>
+    <div role="alert" class="errors">
+      <ul v-if="errors.length > 0">
+        <li
+          v-for="(error, index) in errors"
+          :key="`${index}-${error.code}`"
+          data-testid="sort-error"
+          :data-code="error.code"
+        >
+          {{ error.message }}
+        </li>
+      </ul>
+    </div>
     </template>
   </section>
 </template>
