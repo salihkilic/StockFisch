@@ -104,7 +104,7 @@ public static class PhotoProcessor
         var info = new SKImageInfo(width, height, SKImageInfo.PlatformColorType, SKAlphaType.Premul);
         using var decoded = new SKBitmap(info);
         var pixels = decoded.GetPixels();
-        if (pixels == IntPtr.Zero) throw new OutOfMemoryException("No memory for the photo's pixels.");
+        if (pixels == IntPtr.Zero) throw new InsufficientMemoryException("No memory for the photo's pixels.");
         if (codec.GetPixels(info, pixels, new SKCodecOptions(0)) != SKCodecResult.Success) return Refused();
 
         var orientation = ExifOrientation.Read(bytes.Span[..end], format == Jpeg ? ExifContainer.Jpeg : format == Png ? ExifContainer.Png : ExifContainer.Webp);
@@ -143,7 +143,7 @@ public static class PhotoProcessor
         if (upright.GetPixels() == IntPtr.Zero)
         {
             upright.Dispose();
-            throw new OutOfMemoryException("No memory for the upright photo.");
+            throw new InsufficientMemoryException("No memory for the upright photo.");
         }
         using var canvas = new SKCanvas(upright);
         canvas.Clear(SKColors.Transparent);
@@ -202,7 +202,7 @@ public static class PhotoProcessor
     private static byte[] EncodeResized(SKBitmap bitmap, int width, int height, SKEncodedImageFormat format)
     {
         using var resized = width == bitmap.Width && height == bitmap.Height ? null : bitmap.Resize(bitmap.Info.WithSize(width, height), Sampling);
-        if (resized is null && (width != bitmap.Width || height != bitmap.Height)) throw new OutOfMemoryException("No memory to resize the photo.");
+        if (resized is null && (width != bitmap.Width || height != bitmap.Height)) throw new InsufficientMemoryException("No memory to resize the photo.");
         var target = resized ?? bitmap;
 
         using var pixmap = target.PeekPixels();
