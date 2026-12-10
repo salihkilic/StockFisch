@@ -75,8 +75,8 @@ let objectUrls = 0
 beforeEach(() => {
   vi.unstubAllGlobals()
   objectUrls = 0
-  URL.createObjectURL = vi.fn(() => `blob:preview-${++objectUrls}`)
-  URL.revokeObjectURL = vi.fn()
+  URL.createObjectURL = vi.fn<typeof URL.createObjectURL>(() => `blob:preview-${++objectUrls}`)
+  URL.revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>()
 })
 
 afterEach(() => {

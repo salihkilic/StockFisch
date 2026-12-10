@@ -75,8 +75,8 @@ const part = (
 
 beforeEach(() => {
   vi.unstubAllGlobals()
-  URL.createObjectURL = vi.fn(() => 'blob:preview')
-  URL.revokeObjectURL = vi.fn()
+  URL.createObjectURL = vi.fn<typeof URL.createObjectURL>(() => 'blob:preview')
+  URL.revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>()
 })
 
 /** The requests other than listing, as [method, url]. */

@@ -3,8 +3,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Png;
+using Microsoft.Extensions.DependencyInjection;
+using SkiaSharp;
+using StockFisch.Api.Data;
 
 namespace StockFisch.Api.Tests;
 
@@ -135,7 +136,7 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
         var thumbnail = await Client.GetAsync($"/api/parts/{part.Id}/thumbnail");
         Assert.Equal(HttpStatusCode.OK, thumbnail.StatusCode);
         Assert.Equal("image/png", thumbnail.Content.Headers.ContentType?.MediaType);
-        var info = Image.Identify(await thumbnail.Content.ReadAsByteArrayAsync());
+        var info = TestImages.Identify(await thumbnail.Content.ReadAsByteArrayAsync());
         Assert.Equal((128, 85), (info.Width, info.Height));
     }
 
@@ -159,8 +160,8 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
         Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
         var bytes = await response.Content.ReadAsByteArrayAsync();
         Assert.True(bytes.Length <= 2_097_152);
-        Assert.IsType<PngFormat>(Image.DetectFormat(bytes));
-        var info = Image.Identify(bytes);
+        var info = TestImages.Identify(bytes);
+        Assert.Equal(SKEncodedImageFormat.Png, info.Format);
         Assert.Equal(new PhotoSize(info.Width, info.Height, 0), part.Photo);
         Assert.True(info.Width < 1200);
         Assert.Equal(part.Photo, Assert.Single(await List()).Photo);
@@ -314,6 +315,80 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
         form.Add(file, "photo", "empty.png");
         var response = await Client.PostAsync("/api/parts", form);
         Assert.Equal(["photoType"], (await Errors(response)).Select(e => e.Code));
+    }
+
+    [DatabaseFact]
+    public async Task An_empty_named_jpg_gives_photoType_and_saves_nothing()
+    {
+        var form = Form("9", "Empty file");
+        var file = new ByteArrayContent([]);
+        file.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        form.Add(file, "photo", "empty.jpg");
+        var response = await Client.PostAsync("/api/parts", form);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(["photoType"], (await Errors(response)).Select(e => e.Code));
+        Assert.Equal(0, await fixture.CountPartsAsync());
+    }
+
+    [DatabaseFact]
+    public async Task The_photo_is_judged_by_its_contents_not_its_name_or_type()
+    {
+        var png = TestImages.Png(30, 20);
+        var saved = await Client.PostAsync("/api/parts", Form("1", "Cam", png, "photo.jpg", "image/jpeg"));
+        Assert.Equal(HttpStatusCode.Created, saved.StatusCode);
+        var part = (await saved.Content.ReadFromJsonAsync<PartJson>())!;
+        Assert.Equal(new PhotoSize(30, 20, 0), part.Photo);
+        var photo = await Client.GetAsync($"/api/parts/{part.Id}/photo");
+        Assert.Equal("image/png", photo.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(png, await photo.Content.ReadAsByteArrayAsync());
+
+        var text = await Client.PostAsync("/api/parts", Form("2", "Notes", Encoding.UTF8.GetBytes("Not a photo."), "photo.jpg", "image/jpeg"));
+        Assert.Equal(HttpStatusCode.BadRequest, text.StatusCode);
+        var error = Assert.Single(await Errors(text));
+        Assert.Equal(("photoType", "Only JPEG, PNG and WebP photos are accepted."), (error.Code, error.Message));
+        Assert.Equal(1, await fixture.CountPartsAsync());
+    }
+
+    [DatabaseFact]
+    public async Task A_photo_saved_before_is_served_unchanged_also_after_an_edit_without_a_photo()
+    {
+        // A part as an earlier version stored it: its photo, preview and size are never recomputed.
+        var photoBytes = TestImages.WithJpegOrientation(TestImages.Jpeg(60, 40), 6);
+        var thumbnailBytes = TestImages.Png(13, 9);
+        int id;
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<StockFischDb>();
+            var stored = new Part
+            {
+                ArticleNumber = "31982",
+                ArticleNumberKey = "31982",
+                Name = "Old cam",
+                Photo = photoBytes,
+                PhotoContentType = "image/jpeg",
+                PhotoWidth = 60,
+                PhotoHeight = 40,
+                Thumbnail = thumbnailBytes,
+                PhotoVersion = 3,
+            };
+            db.Parts.Add(stored);
+            await db.SaveChangesAsync();
+            id = stored.Id;
+        }
+
+        async Task AssertAsStored(string name)
+        {
+            Assert.Equal(new PartJson(id, "31982", name, new PhotoSize(60, 40, 3)), Assert.Single(await List()));
+            var photo = await Client.GetAsync($"/api/parts/{id}/photo");
+            Assert.Equal("image/jpeg", photo.Content.Headers.ContentType?.MediaType);
+            Assert.Equal(photoBytes, await photo.Content.ReadAsByteArrayAsync());
+            Assert.Equal(thumbnailBytes, await Client.GetByteArrayAsync($"/api/parts/{id}/thumbnail"));
+        }
+
+        await AssertAsStored("Old cam");
+        var edited = await EditOk(id, "31982", "Renamed cam");
+        Assert.Equal(new PhotoSize(60, 40, 3), edited.Photo);
+        await AssertAsStored("Renamed cam");
     }
 
     private async Task<PartJson> AddWithEmptyFileInput(string articleNumber, string name)

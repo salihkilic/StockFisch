@@ -8,6 +8,8 @@ A catalogue of fischertechnik parts. The owner adds a part with an article numbe
 
 From the parts list, the owner can edit a part (change its article number, name and photo, including removing the photo) or delete it after confirming.
 
+Part photos are processed with a freely licensed image library that needs no key, instead of ImageSharp; the photo rules and what the owner sees are unchanged, a cut-off photo or one of more than 100 million pixels is refused, and a sideways phone photo's preview shows upright.
+
 ## Interface
 
 The feature as it is now, after every request below: its pages and addresses, what each page shows in each state, the test IDs of its controls, its field limits and its API routes.
@@ -56,27 +58,34 @@ The feature as it is now, after every request below: its pages and addresses, wh
 
 - **article number**: required; at most 20 characters, counted as a person sees them (C2), after spaces at the ends are removed and a line break becomes a space (A1); unique ignoring letter case (C1)
 - **name**: required; at most 100 characters, counted as a person sees them (C2), after spaces at the ends are removed and a line break becomes a space (A1)
-- **photo**: optional; a readable JPEG, PNG or WebP of at most 10,485,760 bytes
+- **photo**: optional. A photo field of 0 bytes with no file name counts as no photo sent. Any other photo file must be a readable JPEG, PNG or WebP judged by its contents (not its name or declared type), of an accepted variant (see 'photo variants'), complete (not cut off anywhere, in any frame), with no PNG chunk failing its checksum, its first frame decoded without error by the image library, at most 10,485,760 bytes and at most 100,000,000 pixels (stored width × height). A 0-byte file with a file name is photoType.
+- **photo variants**: JPEG: accepted when readable if Huffman-coded baseline, extended or progressive (first frame marker SOF0, SOF1 or SOF2) with 8 bits per sample, in greyscale, YCbCr, CMYK or YCCK colour. Any other JPEG kind is photoType: arithmetic-coded, lossless, hierarchical (SOF3, SOF5-7, SOF9-11, SOF13-15), or 12-bit. PNG: every colour type (greyscale, truecolour, palette, greyscale with alpha, truecolour with alpha) at every bit depth the PNG standard allows for it (1, 2, 4, 8, 16), interlaced or not, still or animated. WebP: lossy or lossless, with or without alpha, still or animated.
+- **bytes after the picture**: A complete JPEG, PNG or WebP followed by extra bytes is accepted, and the extra bytes are not judged. Extra bytes means anything after the EOI marker that ends the JPEG's image, after the PNG's IEND chunk, or beyond the length the WebP's RIFF header declares (for example a phone motion photo's appended video). The 10,485,760 and 2,097,152 byte limits count the whole file, extra bytes included. A photo of at most 2,097,152 bytes is kept byte for byte with them; a shrunk photo leaves them out.
+- **photo errors**: At most 10,485,760 bytes: photoType when any of the photo rules fails, else none. Over 10,485,760 bytes only the first bytes are looked at, as before this change: photoType then photoTooLarge when they are not a JPEG, PNG or WebP signature (for example a 12 MB PDF); photoTooLarge alone when they are, even if the file is cut off, damaged, of a refused variant or over 100,000,000 pixels.
+- **orientation mark**: The EXIF orientation tag (0x0112, values 1-8, mirrored ones included) counts the same in all three formats: in a JPEG's APP1 'Exif' segment, in a PNG's eXIf chunk, and in a WebP's EXIF chunk. No other metadata (XMP, PNG text chunks) turns a photo. A missing, malformed or out-of-range value means upright as stored.
+- **animated photo**: An animated WebP or PNG must be complete in every frame (cut off anywhere is photoType) and, for PNG, every chunk's checksum must be right; of the image data only the first frame is decoded, so damage inside a later frame of a complete animated WebP is not judged. Reported width and height, the preview and a shrunk photo come from the first frame. At most 2,097,152 bytes it is kept byte for byte (still animated); larger, it is shrunk to a still image of the first frame.
+- **kept photo**: a photo of at most 2,097,152 bytes is kept byte for byte; a larger one is shrunk to at most 2,097,152 bytes in its own format, with upright pixels and no orientation mark.
+- **preview**: The preview the owner sees (S9) is the img part-row-photo or part-edit-current-photo, sized by its width and height attributes: the upright photo scaled to fit 64 × 64, never enlarged, smaller side rounded half up, at least 1. The preview file behind it (GET /api/parts/{id}/thumbnail) is, as before this change, a PNG of the upright photo fitting 128 × 128 with the same rule, so it stays sharp on dense screens; checks of S9's size read the img attributes, not the file's pixels.
 
 ### API routes
 
-- `POST /api/parts`: Adds a part; unchanged except that photo now carries version. Takes multipart/form-data: articleNumber (text), name (text), optional file photo (sent whatever its size). Returns the saved part as JSON { id, articleNumber, name, photo: null | { width, height, version } }, version 0; id is what PUT, DELETE and the photo routes use.
+- `POST /api/parts`: Adds a part. Takes multipart/form-data: articleNumber, name, optional file photo (any file name and declared type; judged by contents; a photo field of 0 bytes with no file name counts as no photo). Returns { id, articleNumber, name, photo: null | { width, height, version }, total }; width and height are the kept photo's as it shows upright.
   - 201: The part is saved. Body: the part.
-  - 409: The article number, tidied and ignoring case, is already in the catalogue. Body: { errors: [...] } with articleNumberTaken first (existingPart { articleNumber, name }), then any other errors. Nothing is saved.
-  - 400: Any other refusal: articleNumberRequired, articleNumberTooLong (over 20), nameRequired, nameTooLong (over 100), photoType (not a readable JPEG, PNG or WebP), photoTooLarge (over 10,485,760 bytes), one per reason in that order. Nothing is saved.
+  - 409: The article number is taken: articleNumberTaken first, then any other errors. Nothing saved.
+  - 400: Any other refusal, one error per reason in this order: articleNumberRequired, articleNumberTooLong, nameRequired, nameTooLong, photoType, photoTooLarge. Photo errors as in the 'photo errors' limit: at most 10,485,760 bytes, photoType covers not a JPEG/PNG/WebP by content, a refused variant, a named 0-byte file, cut off, a bad PNG checksum, a decoding error, or over 100,000,000 pixels. Messages as before. Nothing saved.
 - `GET /api/parts`: Changed: each part's photo is now null | { width, height, version }, version being a whole number that changes whenever the part's photo is replaced or removed (0 for a part added with a photo). Otherwise as before: every part as { id, articleNumber, name, photo }, sorted in natural order of article number.
   - 200: Always; an empty array when there are no parts.
 - `GET /api/parts/{id}/photo`: Changed: accepts and ignores any query string and is sent with Cache-Control: no-cache. Otherwise as before.
   - 200: The part exists and has a photo; the current one.
   - 404: No part with this id (also after a delete), or the part has no photo (also after a removal).
-- `GET /api/parts/{id}/thumbnail`: Changed: accepts and ignores any query string (the page adds ?v={version}) and is sent with Cache-Control: no-cache. Otherwise as before.
-  - 200: The part exists and has a photo; the current one.
-  - 404: No part with this id (also after a delete), or the part has no photo (also after a removal).
-- `PUT /api/parts/{id}`: Edits a part. Takes multipart/form-data: articleNumber (text), name (text), optional file photo, optional text removePhoto. The photo file is accepted by the server whatever its size so the photo rules can judge it: over 10,485,760 bytes is refused with photoTooLarge and not a readable JPEG, PNG or WebP with photoType, exactly as for POST. A photo file replaces the photo; else removePhoto "true" (ignoring case) removes it; else the photo is kept. Tidying and checks are exactly POST's, with this part's own article number not counted as taken. Returns the part as JSON { id, articleNumber, name, photo: null | { width, height, version } }; version goes up by one when the photo is replaced or removed.
-  - 200: The part exists and passes every check; it is saved under the same id. Body: the part.
-  - 404: No part has this id (checked before anything else). Body: { errors: [ { code: "partGone", message } ] } and nothing else, whatever the fields. Nothing changes.
-  - 409: The article number, tidied and ignoring case, belongs to another part. Body: { errors: [...] } with articleNumberTaken first (existingPart { articleNumber, name } of that other part), then any other errors. Nothing changes.
-  - 400: Any other refusal, as for POST: articleNumberRequired, articleNumberTooLong, nameRequired, nameTooLong, photoType, photoTooLarge, one per reason in that order; a non-multipart body gives articleNumberRequired and nameRequired. Nothing changes.
+- `GET /api/parts/{id}/thumbnail`: The part's preview file as stored, image/png. For a photo added or replaced after this change: the photo as it shows upright, fitting within 128 × 128 pixels (larger side 128, or the photo's own if smaller; smaller side rounded half up, at least 1), so 4000 × 3000 gives a 128 × 96 file. The page draws it at the 64 × 64 fit (see the 'preview' limit). A preview saved before is served unchanged. Cache-Control: no-cache; ignores any query string.
+  - 200: The part exists and has a photo.
+  - 404: No such part, or the part has no photo.
+- `PUT /api/parts/{id}`: Edits a part. Takes multipart/form-data: articleNumber, name, optional file photo, optional removePhoto. A photo file replaces the photo under the same rules as POST (a 0-byte photo field with no file name counts as none); removePhoto 'true' removes it; else the photo, preview, width, height and version are kept unchanged, byte for byte. Returns the part as POST does; version goes up by one when the photo is replaced or removed.
+  - 200: The part exists and passes every check; saved. Body: the part.
+  - 404: No part has this id: { errors: [ { code: 'partGone', message } ] } only. Nothing changes.
+  - 409: The article number belongs to another part: articleNumberTaken first. Nothing changes.
+  - 400: Any other refusal, as for POST, including photoType and photoTooLarge. Nothing changes, the photo included.
 - `DELETE /api/parts/{id}`: Deletes a part with its photo and thumbnail for good; its article number becomes free. Takes no body.
   - 204: The part existed and is deleted. No body. Its photo and thumbnail then answer 404.
   - 404: No part has this id. Body: { errors: [ { code: "partGone", message } ] }. Nothing changes.
@@ -194,3 +203,64 @@ Once a part is added it can't be corrected or removed, so a typo, a wrong photo 
 - **T3** Delete a part in the API: `src/StockFisch.Api/Parts/PartsEndpoints.cs`, `tests/StockFisch.Api.Tests/PartsApiTests.cs`
 - **T4** Edit form on the parts page: `src/frontend/src/api/parts.ts`, `src/frontend/src/components/PartEditForm.vue`, `src/frontend/src/views/PartsView.vue`, `src/frontend/src/components/__tests__/PartEditForm.spec.ts`, `src/frontend/src/views/__tests__/PartsView.spec.ts`
 - **T5** Delete with confirmation on the parts page: `src/frontend/src/api/parts.ts`, `src/frontend/src/views/PartsView.vue`, `src/frontend/src/views/__tests__/PartsView.spec.ts`
+
+## Request "Photo handling without ImageSharp" (merged 2026-12-10, `nightshift/photo-handling-without-imagesharp-a16152`)
+
+### What
+
+Part photos are read, checked, turned upright, shrunk and previewed by a freely licensed image library instead of SixLabors.ImageSharp. What the owner sees and the photo rules stay as they are.
+
+### Why
+
+ImageSharp 3.1.11 has 4 high and 2 moderate published vulnerabilities, and the versions that fix them need a license key from Six Labors to build at all. The owner would rather not depend on that key, so the library is replaced by one with an open license.
+
+### Acceptance statements
+
+- **S1.** The owner can add a part with a photo that is a readable JPEG, PNG or WebP image, and can replace a part's photo with one when editing. The part is saved, and the photo is shown wherever a part's photo was shown before this change: in the parts list, and in the edit form of that part. The full photo can still be fetched for the part. Adding or editing without a photo, keeping a photo, and removing a photo work as before.
+- **S2.** Whether a file is a JPEG, PNG or WebP is judged by its contents, not by its file name or the type the browser declares. So a PNG image named photo.jpg is accepted as a PNG, and a text file named photo.jpg is refused as in S3.
+- **S3.** A file that is not a readable JPEG, PNG or WebP image is refused, when adding and when editing, with the same error code (photoType) and the same message text as before this change, saying that only JPEG, PNG and WebP photos are accepted. This includes other image formats (such as GIF or BMP), files that are not images (such as a text file), empty files, and JPEG, PNG or WebP files that are damaged or cut off. A file counts as readable only when it is complete and the image library decodes its whole image without reporting an error. A file cut off anywhere is refused, even when only its last few bytes are missing and all of its picture could still be decoded: for example a valid JPEG with its second half missing, a valid PNG missing only its final end chunk, or a valid WebP shorter than the length its header declares. A complete file whose data is damaged is refused when the library reports an error decoding it; for example a PNG whose image data chunk fails its checksum is refused. Nothing is saved: an added part is not created, an edited part stays exactly as it was, including its photo.
+- **S4.** A photo of more than 10,485,760 bytes is refused, when adding and when editing, with the same error code (photoTooLarge) and the same message text as before this change, saying a photo may be at most 10 MB, and nothing is saved. A photo of exactly 10,485,760 bytes is judged by the other photo rules as usual. When a part is refused for several reasons, the messages are the same and in the same order as before this change.
+- **S5.** After a refused file (S3, S4, S16), StockFisch keeps working: the next request, such as adding a part with a valid photo or opening the parts list, is answered as usual.
+- **S6.** A photo of at most 2,097,152 bytes is kept as it is: the full photo fetched for the part is byte for byte the file that was uploaded, including any orientation mark it carries. This holds for JPEG, PNG and WebP alike.
+- **S7.** A photo of more than 2,097,152 bytes (up to 10,485,760) is shrunk when the part is saved: the kept photo is a readable JPEG, PNG or WebP image of at most 2,097,152 bytes, smaller in width and height than the uploaded one, with its proportions kept. Proportions are compared as the photos show upright: with the uploaded photo W × H and the kept photo w × h, both |w − W × h / H| ≤ 1 and |h − H × w / W| ≤ 1 hold. Its bytes may differ from what ImageSharp made.
+- **S8.** For a photo added or replaced after this change that carries an orientation mark (as a phone photo taken sideways does, for example a JPEG whose EXIF orientation says to rotate it a quarter turn): its preview in the parts list and in the edit form shows it upright, so a phone photo taken in portrait shows taller than wide. When it is shrunk (S7), the kept full photo's pixels are themselves upright and it carries no orientation mark that would turn it again, so it shows upright wherever it is opened. When it is kept as it is (S6), the full photo is the uploaded file with its orientation mark unchanged; whether it then shows upright when opened directly is up to the program that opens it.
+- **S9.** The preview of a photo added or replaced after this change, shown in the parts list and in the edit form, is the photo scaled down to fit within 64 × 64 pixels with its proportions kept, as it shows upright: its larger side is 64 pixels, or less if the photo itself is smaller. The smaller side is the exact scaled value rounded to the nearest whole pixel (a half rounds up), and is at least 1 pixel. For example a 4000 × 3000 photo gives a 64 × 48 preview, a 1000 × 999 photo a 64 × 64 one (63.936 rounds to 64), a 1000 × 710 photo a 64 × 45 one (45.44 rounds to 45), and a 40 × 30 photo a 40 × 30 one.
+- **S10.** The width and height that StockFisch reports for a photo added or replaced after this change are those of the kept photo as it shows upright: a phone photo stored 4000 × 3000 with a quarter-turn orientation mark, kept as it is, is reported as 3000 wide and 4000 high.
+- **S11.** Photos and previews saved before this change are not re-processed, and S8 to S10 apply only to photos added or replaced after it. Each part that had a photo keeps the same full photo, preview, width, height and photo version, byte for byte and number for number, and they show in the parts list and the edit form exactly as before, also when the photo carries an orientation mark. Editing such a part without touching its photo keeps it unchanged; replacing its photo applies S6 to S10 to the new one.
+- **S12.** StockFisch no longer uses ImageSharp: no SixLabors package is referenced by the product's projects, directly or through another package.
+- **S13.** The library that replaces ImageSharp, and every package it brings in, is published under a permissive OSI-approved open-source license (such as MIT, Apache-2.0 or BSD) and needs no license key: StockFisch builds, its tests pass and it runs in dev with no license key configured anywhere.
+- **S14.** The vulnerability check of the product's .NET projects, including packages brought in through other packages (dotnet list package --vulnerable --include-transitive), reports no known vulnerability in the image library or any package it brings in.
+- **S15.** Nothing else changes: the photo rules, the error codes and messages, the pages, what they show, and everything about parts other than how their photos are processed stay as they were.
+- **S16.** A readable JPEG, PNG or WebP of at most 10,485,760 bytes whose width × height is at most 100,000,000 pixels is accepted and handled by S6 to S10; for example a 10,000 × 10,000 PNG under 10 MB is accepted and shrunk if over 2,097,152 bytes. A photo of more than 100,000,000 pixels is refused like an unreadable file (S3: photoType, same message), and nothing is saved.
+
+### Decisions
+
+- **D1** (call): SkiaSharp (with its Linux native assets) replaces ImageSharp; another openly licensed, key-free library is used only if SkiaSharp can't meet S1 to S16. This is the intake's call, taken over. Why: It is widely used, openly licensed, needs no key, and reads and writes JPEG, PNG and WebP, resizes and handles orientation.
+- **D2** (call): Same rules, sizes, codes and messages; a shrunk photo's and a new preview's bytes may differ from ImageSharp's. This is the intake's call, taken over. Why: Two libraries never compress byte for byte alike; what the owner sees is what must not change.
+- **D3** (call): A photo's format is judged by its contents, not its file name or declared type. Why: Would hold for every request: names and declared types are easily wrong, while the contents decide whether the image can be read.
+- **D4** (call): Kept proportions allow one pixel of rounding on either side: |w − W·h/H| ≤ 1 and |h − H·w/W| ≤ 1, as the photos show upright. Why: Width and height are whole pixels, so an exact ratio is often impossible after shrinking.
+- **D5** (call): Reported width, height and the preview's shape are those of the photo as it shows upright. Why: The numbers describe what the owner sees; raw stored dimensions of a sideways photo would contradict the picture.
+- **D6** (call): The check includes packages brought in through other packages, not only direct ones. Why: A vulnerability in a native or helper package the image library brings in reaches the photo reader just the same.
+- **D7** (call): A JPEG, PNG or WebP cut off anywhere, even only after its image data (such as a missing end chunk), is refused as unreadable. Why: Would hold for every request: a cut-off file means the transfer failed, and uploading again is easy, while one firm line is simpler to keep than a partial one.
+- **D8** (call): The preview's smaller side is rounded to the nearest whole pixel, a half up, and is at least 1 pixel. Why: Would hold for every request: rounding to nearest keeps the shape closest to the photo, and a side of 0 pixels can't be shown.
+- **D9** (call): Photos saved before the change stay exactly as they are; the upright rules apply only to photos added or replaced from now on. Why: The story's D4 promises saved photos show as they did, and the photo rules were never meant to rewrite stored data.
+- **D10** (call): A photo of at most 2 MB is kept byte for byte with its orientation mark; only its preview and reported size are upright, and only a shrunk photo has its pixels turned. Why: Keeping a small photo as uploaded is the existing rule, and the owner sees photos through the preview, which is always upright.
+- **D11** (call): A complete file is refused as damaged exactly when the image library reports an error decoding it; a damage the library tolerates is accepted. Why: Would hold for every request: decoders differ in what they tolerate, so the library's own error is the only line both builder and check can rely on.
+- **D12** (call): Open means a permissive OSI-approved license such as MIT, Apache-2.0 or BSD, for the library and the packages it brings in. Why: Permissive licenses need no key and put no conditions on the product; SkiaSharp (MIT) and Skia (BSD-3) meet it.
+- **D13** (call): Photos of up to 100,000,000 pixels are accepted; larger ones are refused as unreadable (photoType). Why: Would hold for every request: it is above any phone or camera photo under 10 MB, and keeps a tiny crafted file from exhausting memory.
+
+### Leaves out
+
+- Any change to what the owner sees or to the photo rules (formats, the 10 MB limit, the 2 MB shrink threshold, the 64 × 64 preview).
+- Re-processing photos already saved: they are kept as they are, also when they carry an orientation mark.
+- Rewriting photos of at most 2 MB to turn them upright: they are kept byte for byte.
+- Updating ImageSharp to 3.2.1 or 4.x with a Six Labors license key (set aside by the owner).
+- Showing a part's photo on the part's own page (/parts/{id}), or in full size anywhere it wasn't shown before.
+- New photo formats such as HEIC, AVIF or GIF.
+- Fixing vulnerabilities in packages that have nothing to do with photo handling.
+- Promising how a complete JPEG or WebP whose data is altered in the middle is judged beyond S3: it is refused when the image library reports a decoding error and accepted when it doesn't, and no check relies on such a file either way.
+
+### Where it lives
+
+- **T1** Add SkiaSharp and make test images without ImageSharp: `src/StockFisch.Api/StockFisch.Api.csproj`, `tests/StockFisch.Api.Tests/TestImages.cs`, `tests/StockFisch.Api.Tests/PhotoProcessorTests.cs`, `tests/StockFisch.Api.Tests/PartsApiTests.cs`
+- **T2** PhotoProcessor on SkiaSharp, ImageSharp removed: `src/StockFisch.Api/StockFisch.Api.csproj`, `src/StockFisch.Api/Parts/PhotoProcessor.cs`, `tests/StockFisch.Api.Tests/PhotoProcessorTests.cs`, `tests/StockFisch.Api.Tests/PartsApiTests.cs`, `tests/StockFisch.Api.Tests/TestImages.cs`, `tests/StockFisch.Api.Tests/PackageTests.cs`
