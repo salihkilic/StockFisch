@@ -393,6 +393,15 @@ public static class TestImages
         throw new ArgumentException("The JPEG has no SOF0 marker.");
     }
 
+    /// <summary>The PNG with the width and height in its IHDR chunk changed (CRC kept right).</summary>
+    public static byte[] WithIhdrSize(byte[] png, int width, int height)
+    {
+        var ihdr = png.AsSpan(16, 13).ToArray();
+        BinaryPrimitives.WriteInt32BigEndian(ihdr, width);
+        BinaryPrimitives.WriteInt32BigEndian(ihdr.AsSpan(4), height);
+        return [.. png.AsSpan(0, 8), .. PngChunk("IHDR", ihdr), .. png.AsSpan(33)];
+    }
+
     /// <summary>The offset of the first PNG chunk of this type (its length field).</summary>
     public static int IndexOfChunk(byte[] png, string type)
     {
