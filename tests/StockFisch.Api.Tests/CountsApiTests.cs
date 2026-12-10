@@ -93,11 +93,28 @@ public sealed class CountsApiTests(PartsApiFixture fixture) : IAsyncLifetime
         var place = await AddPlace("Box");
         var response = await Add(new { placeId = place + 1000, partId = part + 1000, count = 5 });
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        Assert.Equal(["placeGone", "partGone", "addCountInvalid"], (await Errors(response)).Select(e => e.Code));
+        Assert.Equal(["placeGone", "partGone"], (await Errors(response)).Select(e => e.Code));
 
         var partOnly = await Add(new { placeId = place, partId = part + 1000, count = "5" });
         Assert.Equal(HttpStatusCode.NotFound, partOnly.StatusCode);
         Assert.Equal(["partGone"], (await Errors(partOnly)).Select(e => e.Code));
+        Assert.Equal(0, (await Detail(part)).Total);
+
+        var emptyCount = await Add(new { placeId = place, partId = part + 1000, count = "" });
+        Assert.Equal(HttpStatusCode.NotFound, emptyCount.StatusCode);
+        Assert.Equal(["partGone"], (await Errors(emptyCount)).Select(e => e.Code));
+
+        var placeText = await Add(new { placeId = place + 1000, partId = part, count = "abc" });
+        Assert.Equal(HttpStatusCode.NotFound, placeText.StatusCode);
+        Assert.Equal(["placeGone"], (await Errors(placeText)).Select(e => e.Code));
+
+        var noPart = await Add(new { placeId = place + 1000, count = "5" });
+        Assert.Equal(HttpStatusCode.NotFound, noPart.StatusCode);
+        Assert.Equal(["placeGone"], (await Errors(noPart)).Select(e => e.Code));
+
+        var invalid = await Add(new { placeId = place, partId = part, count = "abc" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal(["addCountInvalid"], (await Errors(invalid)).Select(e => e.Code));
         Assert.Equal(0, (await Detail(part)).Total);
     }
 

@@ -46,13 +46,14 @@ public static class CountsEndpoints
         var errors = new List<CountError>();
 
         string? placeName = null;
+        var goneErrors = new List<CountError>();
         if (!placeId.Given) errors.Add(CountRules.PlaceRequiredError());
         else
         {
             placeName = placeId.Value is { } id
                 ? await db.Places.Where(p => p.Id == id).Select(p => p.Name).FirstOrDefaultAsync(cancellationToken)
                 : null;
-            if (placeName is null) errors.Add(CountRules.PlaceGoneError());
+            if (placeName is null) goneErrors.Add(CountRules.PlaceGoneError());
         }
 
         string? articleNumber = null;
@@ -62,12 +63,14 @@ public static class CountsEndpoints
             articleNumber = partId.Value is { } id
                 ? await db.Parts.Where(p => p.Id == id).Select(p => p.ArticleNumber).FirstOrDefaultAsync(cancellationToken)
                 : null;
-            if (articleNumber is null) errors.Add(CountRules.PartGoneError());
+            if (articleNumber is null) goneErrors.Add(CountRules.PartGoneError());
         }
+
+        if (goneErrors.Count > 0) return Results.NotFound(new CountErrorsResponse(goneErrors));
 
         if (added is null) errors.Add(CountRules.AddCountInvalidError());
 
-        if (errors.Count > 0) return Refuse(errors);
+        if (errors.Count > 0) return Results.BadRequest(new CountErrorsResponse(errors));
 
         int? newCount;
         try
@@ -169,13 +172,4 @@ public static class CountsEndpoints
     private static bool IsForeignKeyViolation(Exception e) =>
         e is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation }
         || (e.InnerException is not null && IsForeignKeyViolation(e.InnerException));
-
-    /// <summary>A refusal of an add: 404 when a given place or part does not exist, else 400.</summary>
-    private static IResult Refuse(List<CountError> errors)
-    {
-        var body = new CountErrorsResponse(errors);
-        return errors.Any(e => e.Code is CountRules.PlaceGone or CountRules.PartGone)
-            ? Results.NotFound(body)
-            : Results.BadRequest(body);
-    }
 }
