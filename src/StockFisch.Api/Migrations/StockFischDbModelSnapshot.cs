@@ -69,6 +69,66 @@ namespace StockFisch.Api.Migrations
                             t.HasCheckConstraint("CK_parts_photo_complete", "(\"Photo\" IS NULL AND \"PhotoContentType\" IS NULL AND \"PhotoWidth\" IS NULL AND \"PhotoHeight\" IS NULL AND \"Thumbnail\" IS NULL)\nOR (\"Photo\" IS NOT NULL AND \"PhotoContentType\" IS NOT NULL AND \"PhotoWidth\" IS NOT NULL AND \"PhotoHeight\" IS NOT NULL AND \"Thumbnail\" IS NOT NULL)");
                         });
                 });
+
+            modelBuilder.Entity("StockFisch.Api.Data.PartCount", b =>
+                {
+                    b.Property<int>("PartId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PlaceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer");
+
+                    b.HasKey("PartId", "PlaceId");
+
+                    b.HasIndex("PlaceId");
+
+                    b.ToTable("part_counts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_part_counts_count", "\"Count\" BETWEEN 1 AND 1000000");
+                        });
+                });
+
+            modelBuilder.Entity("StockFisch.Api.Data.Place", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("NameKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NameKey")
+                        .IsUnique();
+
+                    b.ToTable("places", (string)null);
+                });
+
+            modelBuilder.Entity("StockFisch.Api.Data.PartCount", b =>
+                {
+                    b.HasOne("StockFisch.Api.Data.Part", null)
+                        .WithMany()
+                        .HasForeignKey("PartId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("StockFisch.Api.Data.Place", null)
+                        .WithMany()
+                        .HasForeignKey("PlaceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
 #pragma warning restore 612, 618
         }
     }

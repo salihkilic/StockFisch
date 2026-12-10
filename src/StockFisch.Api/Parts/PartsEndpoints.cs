@@ -5,14 +5,21 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Net.Http.Headers;
 using Npgsql;
 using StockFisch.Api.Data;
+using StockFisch.Api.Places;
 
 namespace StockFisch.Api.Parts;
 
 /// <summary>The size of a part's kept photo, as displayed, and its version, which changes whenever the photo is replaced or removed.</summary>
 public record PhotoSize(int Width, int Height, int Version);
 
-/// <summary>A part as the API returns it.</summary>
-public record PartResponse(int Id, string ArticleNumber, string Name, PhotoSize? Photo);
+/// <summary>A part as the API returns it; total is the sum of its counts over all places.</summary>
+public record PartResponse(int Id, string ArticleNumber, string Name, PhotoSize? Photo, long Total);
+
+/// <summary>A place holding a part, with the part's count there.</summary>
+public record PartPlaceResponse(int PlaceId, string Name, int Count);
+
+/// <summary>One part with its total and the places holding it, in place order.</summary>
+public record PartDetailResponse(int Id, string ArticleNumber, string Name, PhotoSize? Photo, long Total, IReadOnlyList<PartPlaceResponse> Places);
 
 /// <summary>The body of a refusal.</summary>
 public record ErrorsResponse(IReadOnlyList<PartError> Errors);
@@ -30,6 +37,7 @@ public static class PartsEndpoints
         parts.MapPut("/{id:int}", EditPart).DisableAntiforgery();
         parts.MapDelete("/{id:int}", DeletePart);
         parts.MapGet("", ListParts);
+        parts.MapGet("/{id:int}", GetPart);
         parts.MapGet("/{id:int}/photo", GetPhoto);
         parts.MapGet("/{id:int}/thumbnail", GetThumbnail);
 
@@ -89,7 +97,7 @@ public static class PartsEndpoints
             return Refuse([existing]);
         }
 
-        return Results.Created($"/api/parts/{part.Id}", ToResponse(part));
+        return Results.Created($"/api/parts/{part.Id}", ToResponse(part, 0));
     }
 
     /// <summary>No body is refused for its size: a photo of any size is answered with its errors.</summary>
@@ -195,7 +203,8 @@ public static class PartsEndpoints
             return Refuse([existing]);
         }
 
-        return Results.Ok(ToResponse(part));
+        var total = await db.PartCounts.Where(c => c.PartId == id).SumAsync(c => (long)c.Count, cancellationToken);
+        return Results.Ok(ToResponse(part, total));
     }
 
     /// <summary>Deletes the part for good; its photo and thumbnail are in its row and go with it.</summary>
@@ -332,13 +341,48 @@ public static class PartsEndpoints
     {
         var parts = await db.Parts
             .AsNoTracking()
-            .Select(p => new { p.Id, p.ArticleNumber, p.Name, p.PhotoWidth, p.PhotoHeight, p.PhotoVersion })
+            .Select(p => new
+            {
+                p.Id, p.ArticleNumber, p.Name, p.PhotoWidth, p.PhotoHeight, p.PhotoVersion,
+                Total = db.PartCounts.Where(c => c.PartId == p.Id).Sum(c => (long?)c.Count) ?? 0,
+            })
             .ToListAsync(cancellationToken);
 
         return Results.Ok(parts
             .OrderBy(p => p.ArticleNumber, NaturalArticleNumberComparer.Instance)
-            .Select(p => ToResponse(p.Id, p.ArticleNumber, p.Name, p.PhotoWidth, p.PhotoHeight, p.PhotoVersion))
+            .Select(p => ToResponse(p.Id, p.ArticleNumber, p.Name, p.PhotoWidth, p.PhotoHeight, p.PhotoVersion, p.Total))
             .ToList());
+    }
+
+    private static async Task<IResult> GetPart(int id, StockFischDb db, CancellationToken cancellationToken)
+    {
+        var detail = await LoadDetail(db, id, cancellationToken);
+        return detail is null ? Gone() : Results.Ok(detail);
+    }
+
+    /// <summary>The part with its total and the places holding it, in place order; null when there is no such part.</summary>
+    public static async Task<PartDetailResponse?> LoadDetail(StockFischDb db, int id, CancellationToken cancellationToken)
+    {
+        var part = await db.Parts
+            .AsNoTracking()
+            .Where(p => p.Id == id)
+            .Select(p => new { p.Id, p.ArticleNumber, p.Name, p.PhotoWidth, p.PhotoHeight, p.PhotoVersion })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (part is null) return null;
+
+        var places = await db.PartCounts
+            .AsNoTracking()
+            .Where(c => c.PartId == id)
+            .Join(db.Places, c => c.PlaceId, p => p.Id, (c, p) => new PartPlaceResponse(p.Id, p.Name, c.Count))
+            .ToListAsync(cancellationToken);
+        var ordered = places
+            .OrderBy(p => p.Name, PlaceNameComparer.Instance)
+            .ThenBy(p => p.PlaceId)
+            .ToList();
+
+        var summary = ToResponse(part.Id, part.ArticleNumber, part.Name, part.PhotoWidth, part.PhotoHeight, part.PhotoVersion,
+            ordered.Sum(p => (long)p.Count));
+        return new PartDetailResponse(summary.Id, summary.ArticleNumber, summary.Name, summary.Photo, summary.Total, ordered);
     }
 
     /// <summary>Photos are served with no-cache: the browser asks again each time, so a replaced photo never shows stale.</summary>
@@ -365,9 +409,9 @@ public static class PartsEndpoints
         return thumbnail is null ? Results.NotFound() : Results.File(thumbnail, "image/png");
     }
 
-    private static PartResponse ToResponse(Part part) =>
-        ToResponse(part.Id, part.ArticleNumber, part.Name, part.PhotoWidth, part.PhotoHeight, part.PhotoVersion);
+    private static PartResponse ToResponse(Part part, long total) =>
+        ToResponse(part.Id, part.ArticleNumber, part.Name, part.PhotoWidth, part.PhotoHeight, part.PhotoVersion, total);
 
-    private static PartResponse ToResponse(int id, string articleNumber, string name, int? width, int? height, int version) =>
-        new(id, articleNumber, name, width is { } w && height is { } h ? new PhotoSize(w, h, version) : null);
+    private static PartResponse ToResponse(int id, string articleNumber, string name, int? width, int? height, int version, long total) =>
+        new(id, articleNumber, name, width is { } w && height is { } h ? new PhotoSize(w, h, version) : null, total);
 }

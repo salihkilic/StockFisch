@@ -50,8 +50,9 @@ const withPhoto: Part = {
   articleNumber: '35a',
   name: 'Bolt',
   photo: { width: 128, height: 64, version: 2 },
+  total: 0,
 }
-const withoutPhoto: Part = { id: 8, articleNumber: '36', name: 'Nut', photo: null }
+const withoutPhoto: Part = { id: 8, articleNumber: '36', name: 'Nut', photo: null, total: 0 }
 
 function mountForm(part: Part) {
   wrapper = mount(PartEditForm, { props: { part }, attachTo: document.body })

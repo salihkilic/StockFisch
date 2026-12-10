@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using StockFisch.Api.Data;
+using StockFisch.Api.Counts;
 using StockFisch.Api.Parts;
+using StockFisch.Api.Places;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -29,6 +31,8 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapDefaultEndpoints();
+app.MapPlacesEndpoints();
+app.MapCountsEndpoints();
 app.MapPartsEndpoints();
 
 // The built front end is placed in wwwroot when the application is published (see the AppHost).

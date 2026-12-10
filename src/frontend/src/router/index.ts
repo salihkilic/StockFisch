@@ -9,6 +9,21 @@ const router = createRouter({
       name: 'parts',
       component: PartsView,
     },
+    {
+      path: '/places',
+      name: 'places',
+      component: () => import('../views/PlacesView.vue'),
+    },
+    {
+      path: '/sort',
+      name: 'sort',
+      component: () => import('../views/SortView.vue'),
+    },
+    {
+      path: '/parts/:id(\\d+)',
+      name: 'part',
+      component: () => import('../views/PartView.vue'),
+    },
   ],
 })
 

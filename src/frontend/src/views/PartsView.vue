@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import { formatNumber } from '@/api/places'
 import PartEditForm from '@/components/PartEditForm.vue'
 import {
   addPart,
@@ -236,6 +238,7 @@ onMounted(loadParts)
           <th scope="col">Photo</th>
           <th scope="col">Article number</th>
           <th scope="col">Name</th>
+          <th scope="col">Total</th>
           <th scope="col">Actions</th>
         </tr>
       </thead>
@@ -251,8 +254,13 @@ onMounted(loadParts)
               :alt="`Photo of ${part.name}`"
             />
           </td>
-          <td data-testid="part-row-number">{{ part.articleNumber }}</td>
+          <td data-testid="part-row-number">
+            <RouterLink data-testid="part-row-open" :to="`/parts/${part.id}`">{{
+              part.articleNumber
+            }}</RouterLink>
+          </td>
           <td data-testid="part-row-name">{{ part.name }}</td>
+          <td data-testid="part-row-total">{{ formatNumber(part.total) }}</td>
           <td class="actions">
             <button
               data-testid="part-row-edit"
@@ -359,6 +367,10 @@ onMounted(loadParts)
   padding: 0.25rem 0.75rem;
   border-bottom: 1px solid #ccc;
   vertical-align: middle;
+}
+
+.parts-list a {
+  color: #2b5d84;
 }
 
 .parts-list td.photo {
