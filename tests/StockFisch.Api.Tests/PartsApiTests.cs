@@ -3,8 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Png;
+using SkiaSharp;
 
 namespace StockFisch.Api.Tests;
 
@@ -135,7 +134,7 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
         var thumbnail = await Client.GetAsync($"/api/parts/{part.Id}/thumbnail");
         Assert.Equal(HttpStatusCode.OK, thumbnail.StatusCode);
         Assert.Equal("image/png", thumbnail.Content.Headers.ContentType?.MediaType);
-        var info = Image.Identify(await thumbnail.Content.ReadAsByteArrayAsync());
+        var info = TestImages.Identify(await thumbnail.Content.ReadAsByteArrayAsync());
         Assert.Equal((128, 85), (info.Width, info.Height));
     }
 
@@ -159,8 +158,8 @@ public sealed class PartsApiTests(PartsApiFixture fixture) : IAsyncLifetime
         Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
         var bytes = await response.Content.ReadAsByteArrayAsync();
         Assert.True(bytes.Length <= 2_097_152);
-        Assert.IsType<PngFormat>(Image.DetectFormat(bytes));
-        var info = Image.Identify(bytes);
+        var info = TestImages.Identify(bytes);
+        Assert.Equal(SKEncodedImageFormat.Png, info.Format);
         Assert.Equal(new PhotoSize(info.Width, info.Height, 0), part.Photo);
         Assert.True(info.Width < 1200);
         Assert.Equal(part.Photo, Assert.Single(await List()).Photo);

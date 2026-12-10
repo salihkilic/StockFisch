@@ -1,6 +1,5 @@
 using System.Text;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Png;
+using SkiaSharp;
 using StockFisch.Api.Parts;
 
 namespace StockFisch.Api.Tests;
@@ -57,7 +56,7 @@ public class PhotoProcessorTests
     {
         var padded = TestImages.PadPng(TestImages.Png(300, 200), PhotoProcessor.MaxUploadBytes);
         Assert.Equal(10_485_760, padded.Length);
-        Assert.Equal(300, Image.Identify(padded).Width);
+        Assert.Equal(300, TestImages.Identify(padded).Width);
 
         var result = Process(padded);
 
@@ -99,8 +98,8 @@ public class PhotoProcessorTests
         Assert.NotNull(photo);
         Assert.True(photo.Bytes.Length <= PhotoProcessor.MaxKeptBytes);
         Assert.Equal("image/png", photo.ContentType);
-        Assert.IsType<PngFormat>(Image.DetectFormat(photo.Bytes));
-        var info = Image.Identify(photo.Bytes);
+        var info = TestImages.Identify(photo.Bytes);
+        Assert.Equal(SKEncodedImageFormat.Png, info.Format);
         Assert.Equal((info.Width, info.Height), (photo.Width, photo.Height));
         Assert.True(photo.Width < 1200 && photo.Height < 800);
         Assert.InRange(photo.Width * 800.0 / 1200, photo.Height - 1, photo.Height + 1);
@@ -110,8 +109,8 @@ public class PhotoProcessorTests
     public void The_preview_fits_within_128_and_keeps_proportions()
     {
         var photo = Process(TestImages.Jpeg(800, 600)).Photo!;
-        var info = Image.Identify(photo.Thumbnail);
-        Assert.IsType<PngFormat>(Image.DetectFormat(photo.Thumbnail));
+        var info = TestImages.Identify(photo.Thumbnail);
+        Assert.Equal(SKEncodedImageFormat.Png, info.Format);
         Assert.Equal((128, 96), (info.Width, info.Height));
     }
 
@@ -119,14 +118,14 @@ public class PhotoProcessorTests
     public void A_small_photo_preview_is_not_enlarged()
     {
         var photo = Process(TestImages.Png(40, 30)).Photo!;
-        var info = Image.Identify(photo.Thumbnail);
+        var info = TestImages.Identify(photo.Thumbnail);
         Assert.Equal((40, 30), (info.Width, info.Height));
     }
 
     [Fact]
     public void Lossless_webp_is_accepted()
     {
-        var webp = MoreTestImages.Encode(60, 40, new SixLabors.ImageSharp.Formats.Webp.WebpEncoder { FileFormat = SixLabors.ImageSharp.Formats.Webp.WebpFileFormatType.Lossless });
+        var webp = TestImages.LosslessWebp(60, 40);
         Assert.Equal("image/webp", Process(webp).Photo?.ContentType);
     }
 
@@ -134,26 +133,26 @@ public class PhotoProcessorTests
     public void The_size_is_given_as_displayed_after_orientation()
     {
         // Orientation 6: rotate 90 degrees to display.
-        var jpeg = MoreTestImages.Encode(60, 40, new SixLabors.ImageSharp.Formats.Jpeg.JpegEncoder(), orientation: 6);
+        var jpeg = TestImages.WithJpegOrientation(TestImages.Jpeg(60, 40), 6);
         var photo = Process(jpeg).Photo!;
         Assert.Equal(jpeg, photo.Bytes);
         Assert.Equal((40, 60), (photo.Width, photo.Height));
-        var thumb = Image.Identify(photo.Thumbnail);
+        var thumb = TestImages.Identify(photo.Thumbnail);
         Assert.Equal((40, 60), (thumb.Width, thumb.Height));
     }
 
     [Fact]
     public void A_large_jpeg_is_shrunk_and_stays_jpeg()
     {
-        var jpeg = MoreTestImages.Encode(2000, 1500, new SixLabors.ImageSharp.Formats.Jpeg.JpegEncoder { Quality = 100 }, noisy: true);
+        var jpeg = TestImages.Encode(2000, 1500, SKEncodedImageFormat.Jpeg, 100, noisy: true);
         Assert.True(jpeg.Length > PhotoProcessor.MaxKeptBytes);
 
         var photo = Process(jpeg).Photo!;
 
         Assert.True(photo.Bytes.Length <= PhotoProcessor.MaxKeptBytes);
         Assert.Equal("image/jpeg", photo.ContentType);
-        Assert.IsType<SixLabors.ImageSharp.Formats.Jpeg.JpegFormat>(Image.DetectFormat(photo.Bytes));
-        var info = Image.Identify(photo.Bytes);
+        var info = TestImages.Identify(photo.Bytes);
+        Assert.Equal(SKEncodedImageFormat.Jpeg, info.Format);
         Assert.Equal((info.Width, info.Height), (photo.Width, photo.Height));
     }
 }
