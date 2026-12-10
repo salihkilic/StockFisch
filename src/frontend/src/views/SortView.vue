@@ -3,30 +3,29 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { listParts, type Part } from '@/api/parts'
 import { formatNumber, listPlaces, type Place } from '@/api/places'
-import { addToCount, sortPlaceId, type CountError } from '@/api/counts'
+import { addToCount, type CountError } from '@/api/counts'
+import { sortState } from '@/api/sortState'
 
 const places = ref<Place[]>([])
 const parts = ref<Part[]>([])
 const loaded = ref(false)
 const loadFailed = ref(false)
 
-// Everything but the picked place starts empty each time the page is opened.
-const find = ref('')
-const picked = ref<Part | null>(null)
-const countText = ref('')
+// Place, find text, picked part and count are kept in sortState; messages start empty on every mount.
+const picked = computed(() => parts.value.find((p) => p.id === sortState.partId) ?? null)
 const errors = ref<CountError[]>([])
 const added = ref<string | null>(null)
 const saving = ref(false)
 
 /** The select's value: '' when no place is picked. */
 const placeChoice = computed({
-  get: () => (sortPlaceId.value === null ? '' : String(sortPlaceId.value)),
+  get: () => (sortState.placeId === null ? '' : String(sortState.placeId)),
   set: (value: string) => {
-    sortPlaceId.value = value === '' ? null : Number(value)
+    sortState.placeId = value === '' ? null : Number(value)
   },
 })
 
-const findText = computed(() => find.value.trim().toLowerCase())
+const findText = computed(() => sortState.find.trim().toLowerCase())
 
 const matches = computed(() => {
   const text = findText.value
@@ -38,16 +37,8 @@ const matches = computed(() => {
 
 const noMatch = computed(() => findText.value !== '' && !picked.value && matches.value.length === 0)
 
-/** Forgets the picked place when it is no longer listed. */
-function dropUnlistedPlace() {
-  if (sortPlaceId.value !== null && !places.value.some((p) => p.id === sortPlaceId.value)) {
-    sortPlaceId.value = null
-  }
-}
-
 async function loadPlaces() {
   places.value = await listPlaces()
-  dropUnlistedPlace()
 }
 
 async function loadParts() {
@@ -57,6 +48,13 @@ async function loadParts() {
 async function loadAll() {
   try {
     await Promise.all([loadPlaces(), loadParts()])
+    if (sortState.placeId !== null && !places.value.some((p) => p.id === sortState.placeId)) {
+      sortState.placeId = null
+    }
+    if (sortState.partId !== null && !parts.value.some((p) => p.id === sortState.partId)) {
+      sortState.partId = null
+      sortState.count = ''
+    }
     loadFailed.value = false
   } catch {
     loadFailed.value = true
@@ -66,11 +64,11 @@ async function loadAll() {
 }
 
 function findTyped() {
-  picked.value = null
+  sortState.partId = null
 }
 
 function pick(part: Part) {
-  picked.value = part
+  sortState.partId = part.id
 }
 
 async function add() {
@@ -78,13 +76,13 @@ async function add() {
   added.value = null
   saving.value = true
   try {
-    const result = await addToCount(sortPlaceId.value, picked.value?.id ?? null, countText.value)
+    const result = await addToCount(sortState.placeId, sortState.partId, sortState.count)
     if (result.kind === 'saved') {
       const { articleNumber, placeName, count } = result.added
       added.value = `${articleNumber} in ${placeName}: now ${formatNumber(count)}`
-      find.value = ''
-      picked.value = null
-      countText.value = ''
+      sortState.find = ''
+      sortState.partId = null
+      sortState.count = ''
     } else if (result.kind === 'refused') {
       errors.value = result.errors
     } else if (result.kind === 'gone') {
@@ -92,11 +90,11 @@ async function add() {
       const codes = result.errors.map((e) => e.code)
       try {
         if (codes.includes('placeGone')) {
-          sortPlaceId.value = null
+          sortState.placeId = null
           await loadPlaces()
         }
         if (codes.includes('partGone')) {
-          picked.value = null
+          sortState.partId = null
           await loadParts()
         }
       } catch {
@@ -144,7 +142,7 @@ onMounted(loadAll)
           <label for="sort-find">Find a part</label>
           <input
             id="sort-find"
-            v-model="find"
+            v-model="sortState.find"
             data-testid="sort-find"
             type="text"
             autocomplete="off"
@@ -175,7 +173,7 @@ onMounted(loadAll)
           <label for="sort-count">How many</label>
           <input
             id="sort-count"
-            v-model="countText"
+            v-model="sortState.count"
             data-testid="sort-count"
             type="text"
             inputmode="numeric"

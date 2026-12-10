@@ -3,7 +3,7 @@ import { flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test
 import SortView from '../SortView.vue'
 import type { Part } from '@/api/parts'
 import type { Place } from '@/api/places'
-import { sortPlaceId } from '@/api/counts'
+import { resetSortState, sortState } from '@/api/sortState'
 
 type FetchArgs = [url: string, init?: RequestInit]
 
@@ -74,7 +74,8 @@ async function pickPart(view: VueWrapper, findText: string, articleNumber: strin
 
 beforeEach(() => {
   vi.unstubAllGlobals()
-  sortPlaceId.value = null
+  sessionStorage.clear()
+  resetSortState()
   places = [place(1, 'Box 2'), place(2, 'Sorting box 3')]
   parts = [part(10, '30147', 'Bolt'), part(11, '31982', 'Spring cam'), part(12, '35A', 'Lever')]
 })
@@ -165,7 +166,7 @@ describe('SortView', () => {
     expect(value(view, 'sort-count')).toBe('')
     expect(has(view, 'sort-picked')).toBe(false)
     expect(value(view, 'sort-place')).toBe('2')
-    expect(sortPlaceId.value).toBe(2)
+    expect(sortState.placeId).toBe(2)
   })
 
   it('a refusal shows every error in order and keeps everything typed and picked', async () => {
@@ -269,29 +270,116 @@ describe('SortView', () => {
     expect(value(view, 'sort-place')).toBe('1')
   })
 
-  it('remounting keeps the picked place but starts with empty find, part and count', async () => {
-    serve()
-    let view = await mountView()
+  async function fill(view: VueWrapper) {
     await view.get('[data-testid="sort-place"]').setValue('2')
     await pickPart(view, 'bolt', '30147')
     await view.get('[data-testid="sort-count"]').setValue('5')
-    view.unmount()
+  }
 
+  it('remounting restores place, find, picked part and count, without messages', async () => {
+    serve()
+    let view = await mountView()
+    await fill(view)
+    view.unmount()
+    view = await mountView()
+    expect(value(view, 'sort-place')).toBe('2')
+    expect(value(view, 'sort-find')).toBe('bolt')
+    expect(value(view, 'sort-count')).toBe('5')
+    expect(view.get('[data-testid="sort-picked"]').text()).toContain('30147')
+    expect(has(view, 'sort-matches')).toBe(false)
+    expect(has(view, 'sort-error')).toBe(false)
+    expect(has(view, 'sort-added')).toBe(false)
+  })
+
+  it('remounting after a successful add shows only the place', async () => {
+    serve([
+      json({ partId: 1, articleNumber: '30147', placeId: 2, placeName: 'Box 2', count: 30 }),
+    ])
+    let view = await mountView()
+    await fill(view)
+    await view.get('[data-testid="sort-form"]').trigger('submit')
+    await flushPromises()
+    expect(has(view, 'sort-added')).toBe(true)
+    view.unmount()
     view = await mountView()
     expect(value(view, 'sort-place')).toBe('2')
     expect(value(view, 'sort-find')).toBe('')
     expect(value(view, 'sort-count')).toBe('')
     expect(has(view, 'sort-picked')).toBe(false)
-    expect(has(view, 'sort-error')).toBe(false)
     expect(has(view, 'sort-added')).toBe(false)
   })
 
-  it('the remembered place is cleared when it is no longer listed', async () => {
-    sortPlaceId.value = 2
-    places = [place(1, 'Box 2')]
+  it('remounting after a refusal keeps picks and text without the error', async () => {
+    serve([
+      json({ errors: [{ code: 'addCountInvalid', message: 'Bad count.' }] }, 400),
+    ])
+    let view = await mountView()
+    await fill(view)
+    await view.get('[data-testid="sort-form"]').trigger('submit')
+    await flushPromises()
+    expect(has(view, 'sort-error')).toBe(true)
+    view.unmount()
+    view = await mountView()
+    expect(value(view, 'sort-count')).toBe('5')
+    expect(has(view, 'sort-picked')).toBe(true)
+    expect(has(view, 'sort-error')).toBe(false)
+  })
+
+  it('place and find only: remount shows matches, no pick, empty count', async () => {
     serve()
-    const view = await mountView()
-    expect(sortPlaceId.value).toBeNull()
+    let view = await mountView()
+    await view.get('[data-testid="sort-place"]').setValue('2')
+    await view.get('[data-testid="sort-find"]').setValue('bolt')
+    view.unmount()
+    view = await mountView()
+    expect(value(view, 'sort-place')).toBe('2')
+    expect(value(view, 'sort-find')).toBe('bolt')
+    expect(has(view, 'sort-matches')).toBe(true)
+    expect(has(view, 'sort-picked')).toBe(false)
+    expect(value(view, 'sort-count')).toBe('')
+  })
+
+  it('a kept place that is gone is dropped; the rest stays', async () => {
+    serve()
+    let view = await mountView()
+    await fill(view)
+    view.unmount()
+    places = [place(1, 'Box 1')]
+    serve()
+    view = await mountView()
     expect(value(view, 'sort-place')).toBe('')
+    expect(has(view, 'sort-picked')).toBe(true)
+    expect(value(view, 'sort-count')).toBe('5')
+    expect(has(view, 'sort-error')).toBe(false)
+  })
+
+  it('a kept part that is gone is dropped with the count', async () => {
+    serve()
+    let view = await mountView()
+    await fill(view)
+    view.unmount()
+    parts = parts.filter((p) => p.articleNumber !== '30147')
+    serve()
+    view = await mountView()
+    expect(has(view, 'sort-picked')).toBe(false)
+    expect(value(view, 'sort-count')).toBe('')
+    expect(value(view, 'sort-find')).toBe('bolt')
+    expect(value(view, 'sort-place')).toBe('2')
+    expect(has(view, 'sort-error')).toBe(false)
+  })
+
+  it('after partGone the count stays, and remounting shows find and count', async () => {
+    serve([json({ errors: [{ code: 'partGone', message: 'Part gone.' }] }, 404)])
+    let view = await mountView()
+    await fill(view)
+    await view.get('[data-testid="sort-form"]').trigger('submit')
+    await flushPromises()
+    expect(value(view, 'sort-count')).toBe('5')
+    view.unmount()
+    view = await mountView()
+    expect(value(view, 'sort-find')).toBe('bolt')
+    expect(value(view, 'sort-count')).toBe('5')
+    expect(has(view, 'sort-picked')).toBe(false)
+    expect(has(view, 'sort-error')).toBe(false)
   })
 })
