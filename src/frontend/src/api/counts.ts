@@ -1,4 +1,3 @@
-import { ref } from 'vue'
 import type { PartPhoto } from './parts'
 
 export interface CountError {
@@ -46,12 +45,6 @@ export type SetCountResult =
 
 export type GetPartResult =
   { kind: 'found'; part: PartDetail } | { kind: 'gone' } | { kind: 'failed' }
-
-/**
- * The place picked for sorting. It lives only in this page's memory: kept while moving between pages in the app,
- * gone after a reload; nothing is stored in the browser.
- */
-export const sortPlaceId = ref<number | null>(null)
 
 async function readErrors(response: Response): Promise<CountError[] | null> {
   try {
